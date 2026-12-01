@@ -26,6 +26,8 @@ import {
   EXCLUSIVE,
   type ScheduledCall,
 } from './tool-scheduler.js';
+import { currentAbortSignal, throwIfAborted } from './abort.js';
+import { ASK_USER_GUIDANCE, ASK_USER_TOOL, ASK_USER_TOOL_NAME, runAskUser, type AskUserHandler } from './ask-user.js';
 
 /** Max consecutive empty responses before breaking out */
 const MAX_EMPTY_RESPONSES = 4;
@@ -123,6 +125,7 @@ export class WorkerAgent {
   private workspace: WorkspaceManager;
   private personaManager?: PersonaManager;
   private agentSpawner?: AgentSpawner;
+  private askUser?: AskUserHandler;
   private maxIterations: number;
   private contextMemory: WorkerContextMemory;
   private readonly orchLogger: OrchestrationLogger;
@@ -165,6 +168,11 @@ export class WorkerAgent {
     this.agentSpawner = spawner;
   }
 
+  /** Offer the `ask_user` tool, answered by the host's handler. */
+  setAskUser(handler: AskUserHandler): void {
+    this.askUser = handler;
+  }
+
   /**
    * Execute a subtask assigned by Manager
    */
@@ -173,6 +181,10 @@ export class WorkerAgent {
    * error on the call's outcome; the post-pass applies the circuit breaker).
    */
   private async runWorkerTool(toolName: string, args: Record<string, any>): Promise<WorkerToolOutput> {
+    if (toolName === ASK_USER_TOOL_NAME && this.askUser) {
+      return { text: await runAskUser(this.askUser, args), isDryRun: false };
+    }
+
     if (toolName === 'spawn_agent') {
       if (!this.agentSpawner) {
         throw new Error('Agent spawning is not enabled');
@@ -316,7 +328,11 @@ BROWSER TASKS:
 - Both steps are required - creating a tab alone does NOT navigate to a URL
 - After navigation succeeds, the task is COMPLETE - stop and report success
 
-Available tools: ${this.mcpManager.getClient().getAllTools().map(t => t.name).join(', ')}${this.agentSpawner && this.agentSpawner.canSpawnMore() ? ', spawn_agent' : ''}`;
+Available tools: ${this.mcpManager.getClient().getAllTools().map(t => t.name).join(', ')}${this.agentSpawner && this.agentSpawner.canSpawnMore() ? ', spawn_agent' : ''}${this.askUser ? `, ${ASK_USER_TOOL_NAME}` : ''}`;
+
+    if (this.askUser) {
+      systemContent += `\n\n${ASK_USER_GUIDANCE}`;
+    }
 
     // Add spawn_agent documentation only if depth allows spawning
     if (this.agentSpawner && this.agentSpawner.canSpawnMore()) {
@@ -374,8 +390,13 @@ Please complete this subtask and report your findings.`,
     let continueNudgeInjected = false;
     let wrapUpNudgeInjected = false;
 
+    // The turn this subtask belongs to. Once it is stopped the loop throws out of
+    // the subtask: no retry, no feedback to the model, no synthesis.
+    const signal = currentAbortSignal();
+
     // Worker execution loop
     for (let iteration = 0; iteration < this.maxIterations; iteration++) {
+      throwIfAborted(signal);
       iterationCount = iteration + 1;
       logger.debug(`  [Worker] Iteration ${iteration + 1}/${this.maxIterations}`);
       this.orchLogger.logWorkerIteration(iteration + 1, this.maxIterations);
@@ -437,6 +458,9 @@ Please complete this subtask and report your findings.`,
         };
         tools.push(spawnAgentTool);
       }
+      if (this.askUser) {
+        tools.push(ASK_USER_TOOL);
+      }
       
       logger.info(`  [Worker] Tools available: ${tools.length}`);
       if (tools.length > 0) {
@@ -454,6 +478,7 @@ Please complete this subtask and report your findings.`,
           temperature: 0.1, // Low temperature for deterministic tool execution
         }, useToolCallingFallback);
       } catch (error) {
+        throwIfAborted(signal);
         // API error (e.g., invalid tool call parameters)
         const errorMsg = error instanceof Error ? error.message : String(error);
         logger.warn(`  [Worker] API error - ${errorMsg.substring(0, 100)}...`);
@@ -551,6 +576,7 @@ Please complete this subtask and report your findings.`,
               });
               continue;
             } catch (repErr) {
+              throwIfAborted(signal);
               logger.warn(`  [Worker] Repaired call failed: ${repErr instanceof Error ? repErr.message : String(repErr)}`);
             }
           }
@@ -694,6 +720,7 @@ Please complete this subtask and report your findings.`,
               );
               finalResult = synthResponse.content || `Partial completion: context overflow after ${toolsUsed.length} tool(s). Tools used: ${toolsUsed.join(', ')}.`;
             } catch {
+              throwIfAborted(signal);
               finalResult = `Partial completion: context overflow after ${toolsUsed.length} tool(s). Tools used: ${toolsUsed.join(', ')}.`;
             }
           } else {
@@ -741,6 +768,9 @@ Please complete this subtask and report your findings.`,
             }
           : {}),
       });
+
+      // A stop that raced with the response: act on nothing in it.
+      throwIfAborted(signal);
 
       // Check for tool calls
       if (response.toolCalls && response.toolCalls.length > 0) {
@@ -791,13 +821,18 @@ Please complete this subtask and report your findings.`,
             index: toolCallIndex,
             id: toolCall.id,
             name: toolName,
-            // spawn_agent runs a whole nested agent → always alone.
-            access: toolName === 'spawn_agent' ? EXCLUSIVE : accessFromAnnotations(accessByName.get(toolName)),
+            // spawn_agent runs a whole nested agent → always alone. So does a
+            // question: nothing else should happen while the user decides.
+            access: toolName === 'spawn_agent' || toolName === ASK_USER_TOOL_NAME
+              ? EXCLUSIVE
+              : accessFromAnnotations(accessByName.get(toolName)),
             run: () => this.runWorkerTool(toolName, args),
           });
         }
 
-        const batch = await runToolBatch(scheduled, this.toolExecution);
+        const batch = await runToolBatch(scheduled, { ...this.toolExecution, signal });
+        // Cancelled calls are not failures: report nothing and leave.
+        throwIfAborted(signal);
 
         for (const outcome of batch.outcomes) {
           const toolName = outcome.call.name;
@@ -897,6 +932,7 @@ Please complete this subtask and report your findings.`,
       }
 
       } catch (unexpectedError) {
+        throwIfAborted(signal);
         _postApiError = true;
         const errMsg = unexpectedError instanceof Error ? unexpectedError.message : String(unexpectedError);
         logger.error(`  [Worker] Unexpected error during tool processing: ${errMsg}`);
@@ -1008,6 +1044,7 @@ Please complete this subtask and report your findings.`,
             `Max iterations reached. Tools executed (${toolsUsed.length}): ${toolsUsed.join(', ')}.`;
           logger.info(`[Worker] Forced synthesis produced ${finalResult.length} chars`);
         } catch (synthError) {
+          throwIfAborted(signal);
           const errMsg = synthError instanceof Error ? synthError.message : String(synthError);
           logger.warn(`[Worker] Forced synthesis failed: ${errMsg}`);
           finalResult = `Max iterations reached. Tools executed (${toolsUsed.length}): ${toolsUsed.join(', ')}.`;

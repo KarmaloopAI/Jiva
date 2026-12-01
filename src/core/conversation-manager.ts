@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { Message } from '../models/base.js';
 import { logger } from '../utils/logger.js';
 import { ModelOrchestrator } from '../models/orchestrator.js';
+import { isAbortError } from './abort.js';
 import { StorageProvider } from '../storage/provider.js';
 import { SavedConversation } from '../storage/types.js';
 
@@ -357,6 +358,8 @@ export class ConversationManager {
 
       return title || 'Untitled Conversation';
     } catch (error) {
+      // The turn was stopped: keep the heuristic title the save already used.
+      if (isAbortError(error)) throw error;
       logger.error('Failed to generate title', error);
       // Fallback: use first user message
       const firstUserMsg = messages.find(msg => msg.role === 'user');

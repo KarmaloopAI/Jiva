@@ -176,6 +176,7 @@ export class ModelOrchestrator {
         const response = await this.multimodalModel.chat({
           messages: [msg],
           temperature: options.temperature,
+          signal: options.signal,
         });
         // Caption calls are billable too — record them (auxiliary: they don't
         // describe the agent's context size).

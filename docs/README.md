@@ -24,6 +24,7 @@
 | Build from source | [Developer Guides → Build & Dev Workflow](developer-guides/BUILD.md) |
 | Understand the architecture | [Reference → Architecture](reference/ARCHITECTURE.md) |
 | Deep dive into code mode | [Reference → Code Mode](reference/CODE_MODE.md) |
+| Stop a running turn, or let the agent ask the user | [Reference → Stopping and Questions](reference/STOPPING_AND_QUESTIONS.md) |
 | Use Jiva programmatically | [Configuration → Programmatic Configuration](user-guides/CONFIGURATION.md#programmatic-configuration) and [examples/programmatic-usage.ts](../examples/programmatic-usage.ts) |
 | Contribute guidelines | [Developer Guides → Contributing](developer-guides/CONTRIBUTING.md) |
 

@@ -301,7 +301,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
     // fire — use stopCurrentAgent instead, dispatched from rl.on('SIGINT').
     agentRunning = true;
     stopCurrentAgent = () => {
-      spinner.text = chalk.yellow('Stopping after current step…');
+      spinner.text = chalk.yellow('Stopping…');
       if (harness) {
         harness.stop();
       } else {

@@ -50,6 +50,13 @@ export type { ModelPricing, ResolvedPrice } from './models/pricing.js';
 export { registerHostIdentity, getHostIdentity, checkShellCommand, isShellToolName, describeHostForPrompt } from './core/process-guard.js';
 export type { HostIdentity, ShellCheck } from './core/process-guard.js';
 
+// Stopping a turn
+export { AbortedError, STOPPED_BY_USER, isAbortError, runWithAbortSignal, currentAbortSignal } from './core/abort.js';
+
+// Asking the user (the `ask_user` tool; hosts supply the handler)
+export { ASK_USER_TOOL, ASK_USER_TOOL_NAME, parseAskUserArgs, formatAskUserResult } from './core/ask-user.js';
+export type { AskUserHandler, AskUserContext, UserQuestion, UserQuestionOption, UserAnswer } from './core/ask-user.js';
+
 // Parallel tool execution
 export { resolveToolExecutionSettings, DEFAULT_MAX_TOOL_CONCURRENCY } from './core/tool-scheduler.js';
 export type { ToolExecutionSettingsInput, ToolAccess } from './core/tool-scheduler.js';

@@ -1,8 +1,8 @@
-import { exec } from 'child_process';
 import type { ICodeTool, CodeToolContext } from './index.js';
 import { EXCLUSIVE, READS_ALL } from '../../core/tool-scheduler.js';
 import { isReadOnlyCommand } from './bash-readonly.js';
 import { checkShellCommand } from '../../core/process-guard.js';
+import { runShellCommand } from './shell-run.js';
 
 const DEFAULT_TIMEOUT = 30_000; // 30s
 const MAX_TIMEOUT = 300_000; // 5 min
@@ -10,6 +10,7 @@ const MAX_TIMEOUT = 300_000; // 5 min
 // Output limits — same as read_file to keep model context manageable
 const MAX_OUTPUT_LINES = 2000;
 const MAX_OUTPUT_BYTES = 50 * 1024; // 50KB
+const MAX_RAW_BYTES = 10 * 1024 * 1024; // 10MB per stream before the command is ended
 
 export const BashTool: ICodeTool = {
   name: 'bash',
@@ -64,46 +65,26 @@ Output is truncated at ${MAX_OUTPUT_LINES} lines / ${MAX_OUTPUT_BYTES / 1024}KB.
     }
 
     const timeout = Math.min((args.timeout_ms as number) || DEFAULT_TIMEOUT, MAX_TIMEOUT);
-    const isWindows = process.platform === 'win32';
 
-    return new Promise<string>((resolve) => {
-      const proc = exec(command, {
-        cwd: ctx.workspaceDir,
-        timeout,
-        maxBuffer: 10 * 1024 * 1024, // 10MB raw buffer; we truncate before returning
-        env: { ...process.env },
-        // Without this, every command spawns a visible console window on
-        // Windows (Node's child_process default) that flashes on screen for
-        // the command's duration — disruptive during a Code mode session
-        // that may run dozens of commands per task. windowsHide suppresses
-        // the window entirely; it's a no-op on macOS/Linux.
-        windowsHide: true,
-        ...(isWindows && { shell: 'powershell.exe' }),
-      }, (error, stdout, stderr) => {
-        const output: string[] = [];
-
-        if (stdout.trim()) output.push(stdout.trim());
-        if (stderr.trim()) output.push(`[stderr]\n${stderr.trim()}`);
-
-        if (error) {
-          if (error.killed) {
-            output.push(`\n[Command timed out after ${timeout / 1000}s]`);
-          } else if (error.code !== undefined && error.code !== 0) {
-            output.push(`\n[Exit code: ${error.code}]`);
-          }
-        }
-
-        const raw = output.join('\n') || '(no output)';
-        resolve(truncateOutput(raw));
-      });
-
-      // Abort signal support
-      if (ctx.signal) {
-        ctx.signal.addEventListener('abort', () => {
-          try { proc.kill(); } catch { /* ignore */ }
-        }, { once: true });
-      }
+    const run = await runShellCommand(command, {
+      cwd: ctx.workspaceDir,
+      timeoutMs: timeout,
+      maxBytes: MAX_RAW_BYTES, // we truncate further before returning
+      signal: ctx.signal,
     });
+
+    const output: string[] = [];
+    if (run.stdout.trim()) output.push(run.stdout.trim());
+    if (run.stderr.trim()) output.push(`[stderr]\n${run.stderr.trim()}`);
+
+    if (run.spawnError) output.push(`\n[Could not run the command: ${run.spawnError}]`);
+    else if (run.stopped) output.push('\n[Command stopped by user]');
+    else if (run.timedOut) output.push(`\n[Command timed out after ${timeout / 1000}s]`);
+    else if (run.overflowed) output.push(`\n[Command ended: it produced more than ${MAX_RAW_BYTES / 1024 / 1024}MB of output]`);
+    else if (run.signal) output.push(`\n[Killed by ${run.signal}]`);
+    else if (run.code !== null && run.code !== 0) output.push(`\n[Exit code: ${run.code}]`);
+
+    return truncateOutput(output.join('\n') || '(no output)');
   },
 };
 

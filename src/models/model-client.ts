@@ -22,6 +22,7 @@ import {
   HarmonyMessage
 } from './harmony.js';
 import { ModelError } from '../utils/errors.js';
+import { AbortedError, currentAbortSignal, linkedController, sleep, throwIfAborted } from '../core/abort.js';
 import { logger } from '../utils/logger.js';
 import { getGoogleADCToken } from './google-adc.js';
 import { resolveModelPrice, computeCost, type ModelPricing, type ResolvedPrice } from './pricing.js';
@@ -273,7 +274,7 @@ export class ModelClient implements IModel {
    * quick succession — tool-result turns, title generation, compaction
    * summaries — can never collectively exceed the ceiling.
    */
-  private async throttleIfNeeded(): Promise<void> {
+  private async throttleIfNeeded(signal?: AbortSignal): Promise<void> {
     const limit = this.config.maxRequestsPerMinute;
     if (!limit || limit <= 0) return;
 
@@ -287,7 +288,7 @@ export class ModelClient implements IModel {
       logger.warn(
         `[RateLimiter] ${this.config.model}: at the ${limit} req/min limit, waiting ${(waitMs / 1000).toFixed(1)}s`,
       );
-      await new Promise(resolve => setTimeout(resolve, waitMs));
+      await sleep(waitMs, signal);
       const afterWait = Date.now();
       this.requestTimestamps = this.requestTimestamps.filter(t => afterWait - t < windowMs);
     }
@@ -304,16 +305,20 @@ export class ModelClient implements IModel {
     // (before any tokens are sent), so fewer client-side retries are needed.
     const maxRetries = this.isOpenRouter() ? 2 : 4;
     let lastError: Error | null = null;
+    // Stop cancels the request itself and every wait around it (core/abort.ts).
+    const signal = options.signal ?? currentAbortSignal();
+    throwIfAborted(signal);
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       if (attempt > 0) {
-        await new Promise(resolve => setTimeout(resolve, this._lastRetryWait ?? 2000));
+        await sleep(this._lastRetryWait ?? 2000, signal);
       }
 
       try {
-        await this.throttleIfNeeded();
-        return await this.applyPricing(await this.attemptChat(options, isReasoningModel), options.model || this.config.model);
+        await this.throttleIfNeeded(signal);
+        return await this.applyPricing(await this.attemptChat(options, isReasoningModel, signal), options.model || this.config.model);
       } catch (error) {
+        if (signal?.aborted) throw new AbortedError();
         lastError = error as Error;
 
         // Some providers reject non-streaming requests with a 400
@@ -678,7 +683,14 @@ export class ModelClient implements IModel {
     return { requestBody, useHarmony, useStream };
   }
 
-  private async attemptChat(options: ChatCompletionOptions, isReasoningModel: boolean): Promise<ModelResponse> {
+  private async attemptChat(
+    options: ChatCompletionOptions,
+    isReasoningModel: boolean,
+    signal?: AbortSignal,
+  ): Promise<ModelResponse> {
+    // One controller per request: fetch keeps its abort listener until the
+    // response is collected, and a long turn makes hundreds of requests.
+    const request = linkedController(signal);
     try {
       const { requestBody, useHarmony, useStream } = this.buildRequestBody(options, isReasoningModel);
 
@@ -707,6 +719,7 @@ export class ModelClient implements IModel {
           'Accept': useStream ? 'text/event-stream' : 'application/json',
         },
         body: JSON.stringify(requestBody),
+        signal: request.signal,
       });
 
       if (!response.ok) {
@@ -897,6 +910,9 @@ export class ModelClient implements IModel {
         };
       }
     } catch (error) {
+      if (signal?.aborted) {
+        throw new AbortedError();
+      }
       if (error instanceof ModelError) {
         throw error;
       }
@@ -905,6 +921,8 @@ export class ModelClient implements IModel {
         `Failed to communicate with API: ${error instanceof Error ? error.message : String(error)}`,
         this.config.model
       );
+    } finally {
+      request.dispose();
     }
   }
 

@@ -27,6 +27,7 @@ import {
 } from '../core/tool-scheduler.js';
 import { deriveEvaluatorDirective } from './directive-adapter.js';
 import { EVALUATOR_VIRTUAL_TOOLS, type IEvaluatorTool } from './tools/agent-tools.js';
+import { throwIfAborted } from '../core/abort.js';
 import type {
   EvaluatorConfig,
   EvaluationContext,
@@ -220,6 +221,7 @@ export class EvaluatorAgent {
     let lastResult: EvaluationResult | null = null;
 
     for (let cycle = 0; cycle < this.maxCycles; cycle++) {
+      throwIfAborted();
       cyclesRan = cycle + 1;
       logger.info(`[Evaluator] Cycle ${cyclesRan}/${this.maxCycles}`);
 

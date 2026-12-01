@@ -138,6 +138,13 @@ export interface ChatCompletionOptions {
    * Default 'agent'.
    */
   purpose?: 'agent' | 'auxiliary';
+
+  /**
+   * Cancels the call: the request, the response stream, and any retry or
+   * rate-limit wait. Defaults to the signal of the agent turn making the call
+   * (see core/abort.ts), so agents do not need to set it.
+   */
+  signal?: AbortSignal;
 }
 
 export interface IModel {

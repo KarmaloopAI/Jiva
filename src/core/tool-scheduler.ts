@@ -27,6 +27,8 @@
  * also overlap; the per-file `fileLock` remains the backstop for same-file writes.
  */
 
+import { currentAbortSignal, settleOrAbandon } from './abort.js';
+
 export type ToolAccess = { exclusive: true } | { reads: string[]; writes: string[] };
 
 export const EXCLUSIVE: ToolAccess = { exclusive: true };
@@ -77,8 +79,13 @@ export interface RunBatchOptions {
   maxConcurrency?: number;
   /** When false, every call runs alone, in order (pre-scheduler behaviour). */
   parallel?: boolean;
-  /** Turn-level abort; calls not yet started are skipped once it fires. */
+  /**
+   * Turn-level abort (default: the enclosing agent turn's). Once it fires,
+   * calls not yet started are skipped, and running ones get `abortGraceMs` to
+   * wind down before the batch stops waiting for them.
+   */
   signal?: AbortSignal;
+  abortGraceMs?: number;
 }
 
 export interface BatchResult<R> {
@@ -87,6 +94,8 @@ export interface BatchResult<R> {
 }
 
 export const DEFAULT_MAX_TOOL_CONCURRENCY = 8;
+/** How long a running tool may take to react to a stop before it is left behind. */
+export const DEFAULT_ABORT_GRACE_MS = 2000;
 
 function isExclusive(a: ToolAccess): a is { exclusive: true } {
   return (a as { exclusive?: boolean }).exclusive === true;
@@ -161,7 +170,8 @@ export async function runToolBatch<R>(
 ): Promise<BatchResult<R>> {
   const parallel = options.parallel ?? true;
   const maxConcurrency = Math.max(1, options.maxConcurrency ?? DEFAULT_MAX_TOOL_CONCURRENCY);
-  const signal = options.signal ?? new AbortController().signal;
+  const signal = options.signal ?? currentAbortSignal() ?? new AbortController().signal;
+  const abortGraceMs = options.abortGraceMs ?? DEFAULT_ABORT_GRACE_MS;
 
   const groups = partitionCalls(calls, parallel && maxConcurrency > 1);
   const outcomeByIndex = new Map<ScheduledCall<R>, CallOutcome<R>>();
@@ -176,7 +186,7 @@ export async function runToolBatch<R>(
       }
       const start = Date.now();
       try {
-        const result = await call.run(signal);
+        const result = await settleOrAbandon(call.run(signal), signal, abortGraceMs);
         outcomeByIndex.set(call, { call, result, durationMs: Date.now() - start });
       } catch (error) {
         outcomeByIndex.set(call, { call, error, durationMs: Date.now() - start });

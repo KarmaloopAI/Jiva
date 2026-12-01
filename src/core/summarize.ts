@@ -8,6 +8,7 @@ import type { Message } from '../models/base.js';
 import type { ModelOrchestrator } from '../models/orchestrator.js';
 import { logger } from '../utils/logger.js';
 import { TokenTracker } from '../models/token-tracker.js';
+import { currentAbortSignal, isAbortError } from './abort.js';
 
 /** Marker that starts every compaction summary message (detected when rebuilding context). */
 export const COMPACTION_MARKER = '[Context compacted — previous conversation history summarised]';
@@ -134,6 +135,8 @@ export async function condenseHistory(
     logger.info(`Conversation condensed: ${messages.length} → ${result.length} messages`);
     return result;
   } catch (error) {
+    // Stopped mid-summary: leave the history alone rather than drop the middle of it.
+    if (isAbortError(error) || currentAbortSignal()?.aborted) throw error;
     logger.error('Failed to condense conversation — keeping the recent tail only', error);
     return [...head, ...tail];
   }

@@ -36,8 +36,9 @@ export interface AgentChatResponse {
   /** Estimated tokens of the context carried into the next turn (excludes tool calls/results). */
   contextTokens?: number;
   /**
-   * How the turn ended. Code mode sets 'max-iterations' when the step limit was hit
-   * before finishing, so the CLI can offer the user the option to continue.
+   * How the turn ended. 'stopped' = the user stopped it (both agents). Code mode
+   * sets 'max-iterations' when the step limit was hit before finishing, so the CLI
+   * can offer the user the option to continue.
    */
   stopReason?: 'completed' | 'max-iterations' | 'stopped';
 }
@@ -45,9 +46,9 @@ export interface AgentChatResponse {
 export interface IAgent {
   chat(message: string): Promise<AgentChatResponse>;
   /**
-   * Cooperatively stop a running chat() call.
-   * The agent finishes its current model call / tool execution then exits the loop,
-   * returning a partial result with a "[Task stopped by user]" message.
+   * Stop a running chat() call now. The in-flight model call, tool calls and
+   * sub-agents are cancelled, and chat() resolves with stopReason 'stopped' and a
+   * "[Task stopped by user]" message. A no-op when nothing is running.
    * Safe to call from a SIGINT handler or an HTTP stop endpoint.
    */
   stop(): void;

@@ -19,6 +19,7 @@ import { WorkspaceManager } from './workspace.js';
 import { ConversationManager } from './conversation-manager.js';
 import { PersonaManager } from '../personas/persona-manager.js';
 import { logger } from '../utils/logger.js';
+import type { AskUserHandler } from './ask-user.js';
 
 export interface SpawnedAgent {
   id: string;
@@ -56,6 +57,7 @@ export class AgentSpawner {
   private parentAgentId?: string;
   private maxDepth: number;
   private currentDepth: number;
+  private askUser?: AskUserHandler;
 
   constructor(
     orchestrator: ModelOrchestrator,
@@ -77,6 +79,11 @@ export class AgentSpawner {
     this.parentAgentId = options?.parentAgentId;
     this.maxDepth = options?.maxDepth || 1; // Default: only top-level can spawn
     this.currentDepth = options?.currentDepth || 0;
+  }
+
+  /** Sub-agents may ask the user too, through the same handler. */
+  setAskUser(handler: AskUserHandler): void {
+    this.askUser = handler;
   }
 
   /**
@@ -191,11 +198,13 @@ export class AgentSpawner {
         maxIterations: request.maxIterations || 20,
         maxAgentDepth: this.maxDepth, // Inherit parent's max depth limit
         autoSave: false, // Sub-agents don't auto-save
+        ...(this.askUser ? { askUser: this.askUser } : {}),
       };
 
       const subAgent = new DualAgent(subAgentConfig);
       
       // Override with the nested spawner (which has currentDepth + 1)
+      if (this.askUser) subSpawner.setAskUser(this.askUser);
       subAgent.setAgentSpawner(subSpawner);
 
       // Track the spawned agent
