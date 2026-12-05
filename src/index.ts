@@ -44,7 +44,11 @@ export type { OpenRouterConfig, OpenRouterProviderEndpoint, OpenRouterRoutingInf
 export { TokenTracker } from './models/token-tracker.js';
 export type { TurnUsage, CostSource, TokenUsageSnapshot, CallPurpose } from './models/token-tracker.js';
 export { resolveModelPrice, computeCost, parsePricing } from './models/pricing.js';
-export type { ModelPricing, ResolvedPrice } from './models/pricing.js';
+export type { ModelPricing, ResolvedPrice, Currency } from './models/pricing.js';
+
+// Sarvam: v2 endpoint, per-model limits and the rupee price list
+export { SARVAM_ENDPOINT, SARVAM_MODELS, sarvamModel, sarvamEndpoint, isSarvamEndpoint, applySarvamDefaults } from './models/sarvam.js';
+export type { SarvamModel } from './models/sarvam.js';
 
 // Process self-protection (embedding apps register their identity once)
 export { registerHostIdentity, getHostIdentity, checkShellCommand, isShellToolName, describeHostForPrompt } from './core/process-guard.js';

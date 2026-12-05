@@ -483,6 +483,13 @@ Please complete this subtask and report your findings.`,
         const errorMsg = error instanceof Error ? error.message : String(error);
         logger.warn(`  [Worker] API error - ${errorMsg.substring(0, 100)}...`);
 
+        // A rejected key or an empty balance: asking the model to try again cannot get past it
+        if (/API error \((401|402)\)|invalid_api_key/.test(errorMsg)) {
+          logger.error(`  [Worker] The provider refused the account — not retrying`);
+          finalResult = `Failed to complete subtask: ${errorMsg}`;
+          break;
+        }
+
         // ── Handler: missing required properties on any MCP tool ─────────────
         // Fires for schema validation errors like "missing properties: 'ref'"
         // on any tool — gives the model targeted guidance instead of phase switch.
@@ -697,6 +704,7 @@ Please complete this subtask and report your findings.`,
           errorMsg.includes('reduce the length') ||
           errorMsg.includes('context_length_exceeded') ||
           errorMsg.includes('maximum context length') ||
+          errorMsg.includes('the context window') || // Sarvam
           errorMsg.includes('token limit') ||
           errorMsg.includes('too long');
 

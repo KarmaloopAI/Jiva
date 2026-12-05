@@ -7,6 +7,7 @@
  */
 
 import { condenseHistory, COMPACTION_MARKER } from './summarize.js';
+import { compactionThresholdFor } from '../models/request-limits.js';
 import type { CompactionResult } from './agent-interface.js';
 import { TokenTracker, type TurnUsage } from '../models/token-tracker.js';
 import { turnTokenUsage } from './conversation-manager.js';
@@ -402,12 +403,14 @@ VALIDATION GUIDANCE:
     // which condensing this history would not shrink.
     {
       const contextTokens = this.getContextSize().tokens;
-      const byTokens = this.compactionThreshold > 0 && contextTokens > this.compactionThreshold;
+      const model = this.orchestrator.getReasoningModel?.();
+      const threshold = compactionThresholdFor(this.compactionThreshold, model?.getContextWindow?.(), model?.getDefaultMaxTokens?.());
+      const byTokens = threshold > 0 && contextTokens > threshold;
       const byMessages = this.userConversationHistory.length > this.maxMessagesBeforeCondense;
 
       if (byTokens || byMessages) {
         const reason = byTokens
-          ? `${contextTokens.toLocaleString()} context tokens > ${this.compactionThreshold.toLocaleString()} threshold`
+          ? `${contextTokens.toLocaleString()} context tokens > ${threshold.toLocaleString()} threshold`
           : `${this.userConversationHistory.length} messages > ${this.maxMessagesBeforeCondense} threshold`;
         logger.info(`[DualAgent] Condensing — ${reason}`);
         this.userConversationHistory = await condenseHistory(

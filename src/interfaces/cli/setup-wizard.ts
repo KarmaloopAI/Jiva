@@ -20,6 +20,7 @@ import {
   findUnknownSlugs,
   type OpenRouterConfig,
 } from '../../models/openrouter.js';
+import { SARVAM_ENDPOINT } from '../../models/sarvam.js';
 
 // ── Provider registry ──────────────────────────────────────────────────────
 
@@ -43,18 +44,15 @@ interface ProviderPreset {
 const PROVIDERS: Record<ProviderKey, ProviderPreset> = {
   sarvam: {
     label: 'Sarvam',
-    endpoint: 'https://api.sarvam.ai/v1/chat/completions',
+    // Output budget, rate limit and vision are per model: see models/sarvam.ts
+    endpoint: SARVAM_ENDPOINT,
     reasoningModel: 'sarvam-105b',
-    multimodalModel: null, // Sarvam has no multimodal model
+    multimodalModel: null,
     toolCallingModel: 'sarvam-105b',
     useHarmonyFormat: false,
     reasoningEffortStrategy: 'api_param',
-    // Sarvam's API caps completion output at 4096 tokens; requesting more is rejected.
-    defaultMaxTokens: 4096,
-    // Sarvam's standard (non-enterprise) plan caps requests at 40/min.
-    maxRequestsPerMinute: 40,
     hasMultimodal: false,
-    note: 'Sarvam does not offer a multimodal model. You will need to pick a separate provider for multimodal.',
+    note: 'sarvam-105b reads text only. For images, use glm5.3-flash or gemma4 as the model, or another provider for multimodal.',
   },
   krutrim: {
     label: 'Krutrim',
@@ -282,8 +280,8 @@ async function setupMultimodalModel(
   console.log(chalk.gray('Used for understanding images.\n'));
 
   if (reasoningProvider === 'sarvam') {
-    console.log(chalk.yellow('  ⚠  Sarvam does not have a multimodal model.'));
-    console.log(chalk.gray('     Please select a different provider below.\n'));
+    console.log(chalk.yellow('  ⚠  Skip this if your Sarvam model reads images (glm5.3-flash, gemma4, …).'));
+    console.log(chalk.gray('     For a separate image model, select a different provider below.\n'));
   }
 
   const { configure } = await inquirer.prompt([

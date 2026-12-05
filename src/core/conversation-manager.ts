@@ -31,15 +31,17 @@ export interface TurnTokenUsage {
   completionTokens: number;
   totalTokens: number;
   costUsd?: number;
+  costInr?: number;
 }
 
 /** Map an orchestrator TurnUsage to what saveConversation adds to stored totals. */
-export function turnTokenUsage(t: { promptTokens: number; completionTokens: number; totalTokens: number; costUsd?: number }): TurnTokenUsage {
+export function turnTokenUsage(t: { promptTokens: number; completionTokens: number; totalTokens: number; costUsd?: number; costInr?: number }): TurnTokenUsage {
   return {
     promptTokens: t.promptTokens,
     completionTokens: t.completionTokens,
     totalTokens: t.totalTokens,
     ...(typeof t.costUsd === 'number' ? { costUsd: t.costUsd } : {}),
+    ...(typeof t.costInr === 'number' ? { costInr: t.costInr } : {}),
   };
 }
 
@@ -189,6 +191,9 @@ export class ConversationManager {
       totalTokens: (existingData?.metadata?.totalTokens ?? 0) + (tokenUsage?.totalTokens ?? 0),
       ...(typeof tokenUsage?.costUsd === 'number' || existingData?.metadata?.totalCostUsd !== undefined
         ? { totalCostUsd: (existingData?.metadata?.totalCostUsd ?? 0) + (tokenUsage?.costUsd ?? 0) }
+        : {}),
+      ...(typeof tokenUsage?.costInr === 'number' || existingData?.metadata?.totalCostInr !== undefined
+        ? { totalCostInr: (existingData?.metadata?.totalCostInr ?? 0) + (tokenUsage?.costInr ?? 0) }
         : {}),
       mcpServers: codeMeta?.mcpServers ?? existingData?.metadata?.mcpServers,
       maxIterations: codeMeta?.maxIterations ?? existingData?.metadata?.maxIterations,

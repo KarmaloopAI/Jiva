@@ -7,16 +7,27 @@
  *      when it publishes prices (OpenRouter: per-token strings; Together:
  *      per-million numbers). Fetched once per base URL per process.
  *   2. User-configured price for the model (`pricing` in model config).
- *   3. Unknown — the cost is reported as unknown, not as $0.
+ *   3. A published price list built in here, for a provider whose API has no
+ *      prices (Sarvam, in rupees; see sarvam.ts). Also reported as "catalog".
+ *   4. Unknown — the cost is reported as unknown, not as $0.
+ *
+ * A cost is in the price's own currency. Currencies are never converted or
+ * added together.
  */
 
+import { isSarvamEndpoint, sarvamModel } from './sarvam.js';
+
+export type Currency = 'USD' | 'INR';
+
 export interface ModelPricing {
-  /** USD per million prompt (input) tokens. */
+  /** Price per million prompt (input) tokens. */
   promptPerM: number;
-  /** USD per million completion (output) tokens. */
+  /** Price per million completion (output) tokens. */
   completionPerM: number;
-  /** USD per million cached prompt tokens (defaults to promptPerM when unknown). */
+  /** Price per million cached prompt tokens (defaults to promptPerM when unknown). */
   cachedPromptPerM?: number;
+  /** Currency of the three prices. Default: USD. */
+  currency?: Currency;
 }
 
 export interface ResolvedPrice extends ModelPricing {
@@ -93,6 +104,15 @@ export async function resolveModelPrice(
   configPrice: ModelPricing | undefined,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ResolvedPrice | undefined> {
+  const hasConfigPrice = !!configPrice && num(configPrice.promptPerM) !== undefined && num(configPrice.completionPerM) !== undefined;
+
+  // Sarvam's model list carries no prices, so there is nothing to fetch
+  if (isSarvamEndpoint(endpoint)) {
+    if (hasConfigPrice) return { ...configPrice!, source: 'config' };
+    const listed = sarvamModel(model)?.price;
+    return listed ? { ...listed, source: 'catalog' } : undefined;
+  }
+
   const base = apiBaseFromEndpoint(endpoint);
   let pending = catalogCache.get(base);
   if (!pending) {
@@ -104,13 +124,11 @@ export async function resolveModelPrice(
   const catalog = await pending;
   const fromCatalog = catalog?.get(model);
   if (fromCatalog) return { ...fromCatalog, source: 'catalog' };
-  if (configPrice && num(configPrice.promptPerM) !== undefined && num(configPrice.completionPerM) !== undefined) {
-    return { ...configPrice, source: 'config' };
-  }
+  if (hasConfigPrice) return { ...configPrice!, source: 'config' };
   return undefined;
 }
 
-/** USD cost of one call at `price`. Cached prompt tokens use the cached rate when known. */
+/** Cost of one call at `price`, in its currency. Cached prompt tokens use the cached rate when known. */
 export function computeCost(
   usage: { promptTokens: number; completionTokens: number; cachedTokens?: number },
   price: ModelPricing,

@@ -1,286 +1,82 @@
-# Sarvam-105B Integration Guide
+# Sarvam
 
-> **Status:** Research complete. Implementation guide for integrating Sarvam-105B into Jiva.
+Jiva works with [Sarvam](https://www.sarvam.ai/)'s own models and with the open models served through Sarvam Token Factory. All of them use one OpenAI-compatible endpoint:
 
----
-
-## 1. API Fundamentals
-
-| Property | Value |
-|---|---|
-| Endpoint | `https://api.sarvam.ai/v1/chat/completions` |
-| Model ID | `sarvam-105b` |
-| Protocol | OpenAI-compatible REST (non-streaming + SSE streaming) |
-| Auth header (primary) | `API-Subscription-Key: <key>` |
-| Auth header (also works) | `Authorization: Bearer <key>` |
-
-Jiva currently sends `Authorization: Bearer <apiKey>`. **This works with Sarvam** — no auth header change needed.
-
----
-
-## 2. How Jiva Calls LLMs
-
-Jiva has a single model client (`KrutrimModel` in `src/models/krutrim.ts`) that handles all providers. When a chat request arrives:
-
-1. **Session-manager** reads `models.reasoning` config from the GCS bucket (or falls back to env vars) and instantiates a `KrutrimModel` with a `KrutrimConfig`.
-2. **Worker/Manager agents** call `orchestrator.chatWithFallback()`, which routes to the reasoning model (or a dedicated tool-calling model if configured).
-3. **`KrutrimModel.attemptChat()`** builds the request body, selects tool format (Harmony vs standard OpenAI), sends via `fetch`, and parses the response.
-4. **Tool format selection**: `useHarmonyFormat` config flag. `false` = standard OpenAI `tools[]` array and `tool_calls` response. `true` = Krutrim-specific Harmony XML embedding (only needed for `gpt-oss-120b`).
-5. **Reasoning effort**: Controlled by `reasoningEffortStrategy` — `'api_param'` sends `reasoning_effort` in the request body, `'system_prompt'` injects a leading system message, `'both'` does both (default).
-
----
-
-## 3. Sarvam-105B API Behaviour (From Live Testing)
-
-### 3.1 Authentication
-Both methods were tested and confirmed working:
 ```
-API-Subscription-Key: sk_xxx   ← documented primary
-Authorization: Bearer sk_xxx   ← also works (Jiva uses this)
+https://api.sarvam.ai/v2/chat/completions
 ```
 
-### 3.2 Response Structure — Critical Difference: `reasoning_content`
+A config that still points at `/v1` is moved to `/v2` when the model client is created.
 
-Sarvam-105B is a **reasoning model** that exposes its chain-of-thought in a separate field: `reasoning_content`. This is distinct from Groq's `reasoning` field.
+## Setup
 
-**Non-streaming response:**
-```json
-{
-  "id": "20260326_...",
-  "choices": [{
-    "finish_reason": "stop",
-    "message": {
-      "role": "assistant",
-      "content": "Paris",
-      "reasoning_content": "The user asked for the capital of France...(thinking chain)...",
-      "tool_calls": null
-    }
-  }],
-  "usage": {
-    "completion_tokens": 323,
-    "prompt_tokens": 21,
-    "total_tokens": 344
-  }
-}
-```
-
-**Streaming delta fields:**
-```json
-{
-  "choices": [{
-    "delta": {
-      "content": "Paris",
-      "reasoning_content": "1. Analyze...",
-      "tool_calls": null,
-      "role": "assistant"
-    },
-    "finish_reason": null
-  }]
-}
-```
-
-The final usage chunk in a stream has **empty `choices: []`** — filter it out before accessing `choices[0]`.
-
-### 3.3 Tool Calling
-
-Sarvam-105B supports **full standard OpenAI tool calling** — no Harmony format needed.
-
-**Request:**
-```json
-{
-  "model": "sarvam-105b",
-  "messages": [{"role": "user", "content": "Weather in Mumbai?"}],
-  "tools": [{
-    "type": "function",
-    "function": {
-      "name": "get_weather",
-      "description": "Get current weather for a city",
-      "parameters": {
-        "type": "object",
-        "properties": {"city": {"type": "string"}},
-        "required": ["city"]
-      }
-    }
-  }],
-  "tool_choice": "auto"
-}
-```
-
-**Response when tool is selected:**
-```json
-{
-  "choices": [{
-    "finish_reason": "tool_calls",
-    "message": {
-      "role": "assistant",
-      "content": null,
-      "reasoning_content": "We need to call get_weather with city \"Mumbai\".",
-      "tool_calls": [{
-        "id": "call_ff3f05830516475fa80778db",
-        "type": "function",
-        "function": {
-          "name": "get_weather",
-          "arguments": "{\"city\": \"Mumbai\"}"
-        }
-      }]
-    }
-  }]
-}
-```
-
-**Multi-turn tool flow** — ⚠️ Important: `tools` array **must be re-passed** in every subsequent turn that contains `tool` role messages, otherwise the API returns a 400:
-```
-"Tool messages found but no tools provided. Tools must be specified if tool calls or tool messages are present."
-```
-
-This is consistent with Jiva's existing behaviour — it already passes `tools` on every iteration of the Worker loop.
-
-### 3.4 `reasoning_effort` Parameter
-
-Supported natively as an API parameter:
-```json
-{ "reasoning_effort": "low" | "medium" | "high" }
-```
-
-All three levels were tested and returned valid responses. No system prompt injection needed (unlike gpt-oss-120b on Krutrim).
-
-### 3.5 ⚠️ Critical: `max_tokens` Must Be Set
-
-This is the most important difference from other providers.
-
-Sarvam-105B spends **completion tokens on reasoning first**, then produces the visible response. The default completion token limit (2048) is easily consumed entirely by the reasoning chain, leaving **zero tokens for the actual response** — resulting in `content: null` or empty content with `finish_reason: "length"`.
-
-**Tested behaviour:**
-- Without `max_tokens`: model returns empty content, `finish_reason: "length"` ✗
-- With `max_tokens: 4096`: model returns full content, `finish_reason: "stop"` ✓
-- With `max_tokens: 8192`: same, works correctly ✓
-
-**Recommended setting**: `max_tokens: 8192` for general use. Lower for cost-sensitive workflows.
-
-### 3.6 Streaming
-
-SSE streaming works identically to OpenAI. Jiva's current model client uses **non-streaming** `fetch` — this works fine with Sarvam.
-
----
-
-## 4. Required Jiva Code Changes
-
-### 4.1 `KrutrimConfig` — add `defaultMaxTokens`
-
-In `src/models/krutrim.ts`, add to `KrutrimConfig`:
-```typescript
-/**
- * Default max tokens for completion. MUST be set for reasoning models
- * (e.g. Sarvam-105B) that spend tokens on reasoning before producing output.
- * Without this, reasoning models hit the provider default (~2048) and return
- * empty content. Recommended: 8192 for Sarvam-105B.
- */
-defaultMaxTokens?: number;
-```
-
-In `attemptChat()`, use it when `options.maxTokens` is not provided:
-```typescript
-const maxTokens = options.maxTokens ?? this.config.defaultMaxTokens;
-if (maxTokens) {
-  requestBody.max_tokens = maxTokens;
-}
-```
-
-### 4.2 `reasoning_content` field — normalise across providers
-
-In `src/models/krutrim.ts`, the current code reads Groq's `reasoning` field:
-```typescript
-// Current (Groq-specific):
-const reasoningTokens: string | undefined = choice.message?.reasoning;
-```
-
-Change to read both:
-```typescript
-// Supports Groq (choice.message.reasoning) and Sarvam (choice.message.reasoning_content):
-const reasoningTokens: string | undefined =
-  choice.message?.reasoning_content ?? choice.message?.reasoning;
-```
-
-### 4.3 `reasoningEffortStrategy` — set to `'api_param'` for Sarvam
-
-Sarvam understands `reasoning_effort` natively. There is no benefit to also injecting a `Reasoning: high` system message — it just wastes tokens. Set `reasoningEffortStrategy: 'api_param'` in the bucket config (see Section 5).
-
----
-
-## 5. Bucket Config for Sarvam-105B
-
-Place this at `{tenantId}/config.json` in your GCS bucket:
+Run `jiva setup`, choose **Sarvam**, and paste your API key. Or write the config yourself:
 
 ```json
 {
   "models": {
     "reasoning": {
-      "endpoint": "https://api.sarvam.ai/v1/chat/completions",
-      "apiKey": "sk_m8gszi34_ZHa9L0sI5xnzeRIWoePRVNfe",
-      "defaultModel": "sarvam-105b",
-      "useHarmonyFormat": false,
-      "reasoningEffortStrategy": "api_param",
-      "defaultReasoningEffort": "high",
-      "defaultMaxTokens": 8192
-    },
-    "multimodal": null
+      "endpoint": "https://api.sarvam.ai/v2/chat/completions",
+      "apiKey": "<your-sarvam-api-key>",
+      "model": "sarvam-105b",
+      "type": "reasoning",
+      "reasoningEffortStrategy": "api_param"
+    }
   }
 }
 ```
 
-> **Note:** `defaultMaxTokens` will not be recognised until the code change in §4.1 is implemented.
+To use another model, change `model`. Leave the limits out: Jiva fills them in per model.
 
----
+## What Jiva sets per model
 
-## 6. What Does NOT Need to Change
+| Model | Context | Images | Reply budget | Requests/min | ₹ per 1M tokens: input / cached / output |
+|---|---|---|---|---|---|
+| `sarvam-105b` | 128K | no | 16384 | 60 | 10 / 0.25 / 25 |
+| `sarvam-105b-conversations` | 32K | no | 2048 | 60 | 10 / 0.25 / 25 |
+| `glm5.3` | 1M | no | 32768 | 50 | 126 / 20 / 390 |
+| `glm5.3-flash` | 1M | yes | 32768 | 50 | 13.5 / 2.5 / 45 |
+| `gemma4` | 256K | yes | 16384 | 50 | 35 / 10 / 90 |
+| `deepseekv4.1-flash-1017` | 1M | yes | 32768 | 50 | 14 / 0.25 / 55 |
+| `deepseekv4.1-flash-1017-interactive` | 1M | yes | 32768 | 50 | 25 / 0.5 / 105 |
+| `qwen38-27b` | 256K | yes | 16384 | 50 | 18 / 5 / 230 |
+| `deepseekv4-pro` * | 1M | no | 32768 | 50 | 115 / 4 / 350 |
+| `kimi-k3.1-pro` * | 1M | yes | 32768 | 50 | 200 / 20 / 950 |
+| `kimi-k3`, `mimo-v2.6-flash`, `mimo-v2.6-pro` * | 1M | yes | 32768 | 50 | not published |
 
-| Concern | Status |
-|---|---|
-| Auth header (`Authorization: Bearer`) | ✅ Works as-is |
-| Standard OpenAI tool call format | ✅ Works as-is |
-| Multi-turn tool loop (tools re-passed each turn) | ✅ Worker already does this |
-| `temperature`, `top_p` params | ✅ Standard, works |
-| `reasoning_effort` API param | ✅ Works via `reasoningEffortStrategy: 'api_param'` |
-| Harmony format | ✅ Not needed, set `useHarmonyFormat: false` |
-| `usage` tracking | ✅ Same field names as OpenAI |
+\* Provisioned throughput: the API refuses these unless Sarvam has enabled them for your organisation.
 
----
+- **Reply budget** is the default `max_tokens`. Sarvam has no lower cap than the context window, so raise it with `defaultMaxTokens` if you need longer replies.
+- **Requests per minute** is the pay-as-you-go limit. Higher plans allow more: set `maxRequestsPerMinute`.
+- **Images** go to the models that accept them. `"hasVision": false` turns that off.
+- A model that is not in this table gets none of these defaults.
 
-## 7. Compatibility Summary
+The 4096-token reply cap and 40 requests a minute that earlier versions of Jiva wrote into Sarvam configs no longer apply. They are removed when a `/v1` config is moved to `/v2`. If your config already points at `/v2` and still has them, delete both lines.
 
-```
-Sarvam-105B = OpenAI-compatible + reasoning model quirks
+## Requests Jiva corrects and retries
 
-Works natively:
-  ✓ POST /v1/chat/completions
-  ✓ Bearer token auth
-  ✓ Standard tool calling (tools[], tool_calls)
-  ✓ reasoning_effort API param
-  ✓ system / user / assistant / tool roles
-  ✓ Non-streaming and SSE streaming
+- **Reasoning effort.** Some models accept only some values (the GLM models take `low`, `high` and `max`). Jiva reads the accepted values from the rejection, uses the nearest, and keeps using it.
+- **Reply budget larger than the room left.** The prompt plus `max_tokens` must fit the context window. Jiva retries with a reply budget that fits, and condenses history earlier for models with small windows.
 
-Requires adaptation:
-  ! max_tokens MUST be set (≥4096) — reasoning tokens eat the budget
-  ! reasoning_content field (not .reasoning like Groq)
-  ! reasoningEffortStrategy should be 'api_param' (not 'both')
-```
+A rejected key (403 `invalid_api_key_error`) or an empty balance (402) is not retried.
 
----
+## Usage and cost
 
-## 8. Test Commands
+Each response reports token counts, including cached and reasoning tokens, but no cost. Jiva prices them from the table above, in **rupees, excluding GST**, and keeps rupees apart from dollars in its totals.
 
-Quick smoke-test against the live API:
+- The prices were checked on 2026-12-05. The `sarvam-105b` and `deepseekv4.1-flash` prices are introductory, until the end of 2026.
+- To use your own price, add `"pricing": { "promptPerM": 10, "completionPerM": 25, "cachedPromptPerM": 0.25, "currency": "INR" }` to the model config.
+- Sarvam offers no API for balance or spend with an API key. For billed figures, open **Token Factory → Usage** in the [Sarvam dashboard](https://indus.sarvam.ai/token-factory/usage).
+
+## Quick check
 
 ```bash
-# Basic chat
-curl -s https://api.sarvam.ai/v1/chat/completions \
-  -H "API-Subscription-Key: sk_m8gszi34_ZHa9L0sI5xnzeRIWoePRVNfe" \
+curl -s https://api.sarvam.ai/v2/chat/completions \
+  -H "Authorization: Bearer $SARVAM_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"model":"sarvam-105b","messages":[{"role":"user","content":"What is 2+2?"}],"max_tokens":4096,"stream":false,"reasoning_effort":"low"}' | jq '.choices[0].message.content'
-
-# Tool calling
-curl -s https://api.sarvam.ai/v1/chat/completions \
-  -H "API-Subscription-Key: sk_m8gszi34_ZHa9L0sI5xnzeRIWoePRVNfe" \
-  -H "Content-Type: application/json" \
-  -d '{"model":"sarvam-105b","messages":[{"role":"user","content":"Weather in Mumbai?"}],"tools":[{"type":"function","function":{"name":"get_weather","description":"Get weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}],"tool_choice":"auto","max_tokens":4096,"stream":false}' | jq '.choices[0]'
+  -d '{"model":"sarvam-105b","messages":[{"role":"user","content":"What is 2+2?"}],"max_tokens":2000,"reasoning_effort":"low"}'
 ```
+
+`GET https://api.sarvam.ai/v2/models` lists the models and their capabilities, without prices.
+
+Keep your key in an environment variable or your local config. Never commit it.

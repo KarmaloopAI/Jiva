@@ -24,6 +24,7 @@ import { OrchestrationLogger } from '../../utils/orchestration-logger.js';
 import { createModelClient } from '../../models/model-client.js';
 import { modelClientConfigFromStored } from '../../models/client-config.js';
 import { parseSlugList, OPENROUTER_ENDPOINT, type OpenRouterConfig } from '../../models/openrouter.js';
+import { SARVAM_ENDPOINT, isSarvamEndpoint } from '../../models/sarvam.js';
 import { resolveToolExecutionSettings } from '../../core/tool-scheduler.js';
 import { Message } from '../../models/base.js';
 import { PersonaManager } from '../../personas/persona-manager.js';
@@ -216,19 +217,19 @@ export class SessionManager extends EventEmitter {
 
       if (!modelConfig) {
         // No per-tenant config yet — bootstrap from environment defaults
+        const endpoint =
+          envEndpoint ||
+          (process.env.JIVA_MODEL_PROVIDER === 'openrouter' ? OPENROUTER_ENDPOINT : SARVAM_ENDPOINT);
         modelConfig = {
           reasoning: {
             provider: process.env.JIVA_MODEL_PROVIDER || 'sarvam',
             apiKey: envApiKey || '',
-            endpoint:
-              envEndpoint ||
-              (process.env.JIVA_MODEL_PROVIDER === 'openrouter'
-                ? OPENROUTER_ENDPOINT
-                : 'https://api.sarvam.ai/v1/chat/completions'),
+            endpoint,
             model: envModel || 'sarvam-105b',
             useHarmonyFormat: false,
             reasoningEffortStrategy: 'api_param' as const,
-            defaultMaxTokens: 4096,
+            // Sarvam models get their own output budget (models/sarvam.ts)
+            ...(isSarvamEndpoint(endpoint) ? {} : { defaultMaxTokens: 4096 }),
             // OpenRouter routing from env (ignored for other endpoints)
             ...(process.env.JIVA_MODEL_PROVIDER_ORDER || process.env.JIVA_MODEL_ALLOW_FALLBACKS
               ? {
@@ -555,6 +556,7 @@ export class SessionManager extends EventEmitter {
               totalCompletionTokens: tokenUsage.completionTokens,
               totalTokens: tokenUsage.totalTokens,
               ...(tokenUsage.totalCostUsd ? { totalCostUsd: tokenUsage.totalCostUsd } : {}),
+              ...(tokenUsage.totalCostInr ? { totalCostInr: tokenUsage.totalCostInr } : {}),
             }),
             id: sessionId,
             created: existing?.metadata?.created ?? session.info.createdAt.toISOString(),

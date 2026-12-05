@@ -17,6 +17,7 @@ import type { CompactionResult } from '../core/agent-interface.js';
 import { logger, formatToolCallArgs } from '../utils/logger.js';
 import { describeHostForPrompt } from '../core/process-guard.js';
 import { splitRoundsForCompaction } from './rounds.js';
+import { compactionThresholdFor } from '../models/request-limits.js';
 import type { PersonaManager } from '../personas/persona-manager.js';
 import type { MCPServerManager } from '../mcp/server-manager.js';
 import { LspManager } from './lsp/manager.js';
@@ -223,9 +224,7 @@ const DEFAULT_COMPACTION_THRESHOLD = 100_000;
  * Below this output-token budget, the skeleton-first workflow becomes
  * mandatory for EVERY new file (not just files over ~80 lines) — a low
  * budget means even a moderately-sized file's content can get cut off
- * mid-generation. Sarvam-105B (capped at 4096 by the provider) is the
- * motivating case, but this applies to any model configured with a
- * similarly small defaultMaxTokens.
+ * mid-generation. Applies to any model with a small defaultMaxTokens.
  */
 const LOW_OUTPUT_BUDGET_THRESHOLD = 8192;
 
@@ -658,6 +657,12 @@ ${directive ? `\n${directive}` : ''}`;
     return { beforeTokens: before.tokens, afterTokens: after.tokens, beforeMessages: before.messages, afterMessages: after.messages, usage };
   }
 
+  /** The configured compaction threshold, lowered for a model with a small context window. */
+  private compactionThresholdForModel(): number {
+    const model = this.orchestrator.getReasoningModel?.();
+    return compactionThresholdFor(this.compactionThreshold, model?.getContextWindow?.(), model?.getDefaultMaxTokens?.());
+  }
+
   private async compactHistory(keepMessages: number, currentGoal?: string): Promise<void> {
     this.history = await condenseHistory(this.history, this.orchestrator, keepMessages + 1, {
       directive: this.workspace.getDirectivePrompt() || undefined,
@@ -689,8 +694,9 @@ ${directive ? `\n${directive}` : ''}`;
 
     // Cross-turn compaction: this.history (user messages + final answers) grows
     // every turn and was never compacted — only the in-loop message array was.
-    if (this.compactionThreshold > 0 && this.getContextSize().tokens > this.compactionThreshold) {
-      logger.info(`[CodeAgent] Carried context over ${this.compactionThreshold} tokens — compacting history before this turn`);
+    const compactAt = this.compactionThresholdForModel();
+    if (compactAt > 0 && this.getContextSize().tokens > compactAt) {
+      logger.info(`[CodeAgent] Carried context over ${compactAt} tokens — compacting history before this turn`);
       try {
         await this.compactHistory(DEFAULT_KEEP_HISTORY_MESSAGES, userMessage);
       } catch (error) {
@@ -1114,12 +1120,12 @@ ${directive ? `\n${directive}` : ''}`;
       // MAX_EMPTY_RESPONSES, even with abundant maxIterations remaining.
       const promptTokens = response.usage?.promptTokens ?? 0;
       if (
-        this.compactionThreshold > 0 &&
-        promptTokens > this.compactionThreshold &&
+        compactAt > 0 &&
+        promptTokens > compactAt &&
         !compactedThisIteration
       ) {
         logger.warn(
-          `[CodeAgent] Context at ${promptTokens} tokens (threshold: ${this.compactionThreshold}) — compacting in-loop history`,
+          `[CodeAgent] Context at ${promptTokens} tokens (threshold: ${compactAt}) — compacting in-loop history`,
         );
         compactedThisIteration = true;
         try {

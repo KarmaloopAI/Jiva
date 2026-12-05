@@ -53,7 +53,7 @@ Selecting a named provider automatically fills in the API endpoint, default mode
 
 For **OpenAI-Compatible**, you are prompted to enter the endpoint and model name manually.
 
-The wizard then (optionally) configures a **multimodal model** for image understanding. Note: Sarvam does not currently offer a multimodal model — this step is skipped automatically when Sarvam is selected for reasoning.
+The wizard then (optionally) configures a **multimodal model** for image understanding. Several Sarvam models read images themselves (`glm5.3-flash`, `gemma4` and others), so skip this step if you use one of them.
 
 **API key deduplication:** If you select the same provider for both the reasoning and multimodal models, the wizard asks for the key only once.
 
@@ -181,25 +181,24 @@ Routes to many upstream providers; rank them per model with the `openrouter` blo
 
 ### Sarvam
 
-Sarvam-105B is a reasoning model that internally performs a chain-of-thought pass before producing output. Set `defaultMaxTokens` to at least `8192` to give the model sufficient token budget for both reasoning and output.
+One endpoint serves Sarvam's own models and the Token Factory open models. Leave the reply budget, rate limit and vision settings out: Jiva fills them in per model.
 
 ```json
 {
   "models": {
     "reasoning": {
-      "endpoint": "https://api.sarvam.ai/v1/chat/completions",
+      "endpoint": "https://api.sarvam.ai/v2/chat/completions",
       "apiKey": "your-sarvam-api-key",
       "model": "sarvam-105b",
       "type": "reasoning",
       "useHarmonyFormat": false,
-      "reasoningEffortStrategy": "api_param",
-      "defaultMaxTokens": 8192
+      "reasoningEffortStrategy": "api_param"
     }
   }
 }
 ```
 
-Sarvam does not offer a multimodal model. Do not configure a `multimodal` block when using Sarvam as your sole provider.
+No `multimodal` block is needed: pick a model that reads images. Limits, prices and usage tracking are in the [Sarvam guide](SARVAM.md).
 
 ### OpenAI
 
@@ -248,7 +247,7 @@ Sarvam does not offer a multimodal model. Do not configure a `multimodal` block 
       useHarmonyFormat?: boolean; // Krutrim gpt-oss-120b only; defaults to false
       reasoningEffortStrategy?: "api_param" | "system_prompt" | "both"; // defaults to "both"
       defaultReasoningEffort?: "low" | "medium" | "high";
-      defaultMaxTokens?: number; // Required for Sarvam-105B (8192 recommended)
+      defaultMaxTokens?: number; // Reply budget; Sarvam models get one per model when unset
       includeReasoning?: boolean; // Request thinking tokens in response (Groq)
     };
     multimodal?: {
@@ -473,11 +472,11 @@ Select your new provider and the wizard fills in endpoint, model, and format set
 ### From Krutrim to Sarvam (manual)
 
 1. Run `jiva config → Reasoning Model`
-2. Update endpoint: `https://api.sarvam.ai/v1/chat/completions`
+2. Update endpoint: `https://api.sarvam.ai/v2/chat/completions`
 3. Update API key: Your Sarvam API key
 4. Update model: `sarvam-105b`
 5. Set tool format: **No** (Standard)
-6. Add `"reasoningEffortStrategy": "api_param"` and `"defaultMaxTokens": 8192` to the reasoning config in `config.json`
+6. Add `"reasoningEffortStrategy": "api_param"` to the reasoning config in `config.json`
 
 ### From OpenAI to Local Ollama
 
