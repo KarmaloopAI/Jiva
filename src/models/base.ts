@@ -46,8 +46,10 @@ export interface ModelResponse {
     promptTokens: number;
     completionTokens: number;
     totalTokens: number;
-    /** Cost in USD: reported by the provider, or computed from a known price (see costSource). */
+    /** Cost: reported by the provider, or computed from a known price (see costSource). */
     cost?: number;
+    /** Currency of `cost`. Absent = USD. */
+    costCurrency?: 'USD' | 'INR';
     /** Where `cost` came from: 'provider' (in the response), 'catalog' (provider price list), 'config' (user price). */
     costSource?: 'provider' | 'catalog' | 'config' | 'unknown';
     /** True when token counts are a local estimate rather than provider-reported. */
@@ -138,6 +140,13 @@ export interface ChatCompletionOptions {
    * Default 'agent'.
    */
   purpose?: 'agent' | 'auxiliary';
+
+  /**
+   * Cancels the call: the request, the response stream, and any retry or
+   * rate-limit wait. Defaults to the signal of the agent turn making the call
+   * (see core/abort.ts), so agents do not need to set it.
+   */
+  signal?: AbortSignal;
 }
 
 export interface IModel {

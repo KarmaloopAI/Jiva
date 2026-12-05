@@ -17,6 +17,7 @@ import type { CompactionResult } from '../core/agent-interface.js';
 import { logger, formatToolCallArgs } from '../utils/logger.js';
 import { describeHostForPrompt } from '../core/process-guard.js';
 import { splitRoundsForCompaction } from './rounds.js';
+import { compactionThresholdFor } from '../models/request-limits.js';
 import type { PersonaManager } from '../personas/persona-manager.js';
 import type { MCPServerManager } from '../mcp/server-manager.js';
 import { LspManager } from './lsp/manager.js';
@@ -29,6 +30,8 @@ import {
   type ScheduledCall,
   type ToolAccess,
 } from '../core/tool-scheduler.js';
+import { STOPPED_BY_USER, isAbortError, linkedController, runWithAbortSignal } from '../core/abort.js';
+import { ASK_USER_GUIDANCE, ASK_USER_TOOL, runAskUser, type AskUserHandler } from '../core/ask-user.js';
 import {
   ReadFileTool,
   EditFileTool,
@@ -186,6 +189,11 @@ export interface CodeAgentConfig {
    * JIVA_PARALLEL_TOOLS / JIVA_MAX_TOOL_CONCURRENCY override. Default: parallel, 8.
    */
   toolExecution?: import('../core/tool-scheduler.js').ToolExecutionSettingsInput;
+  /**
+   * Shows the user a question the model asked (the `ask_user` tool) and returns
+   * the answers. The tool is only offered when this is set.
+   */
+  askUser?: AskUserHandler;
 }
 
 const DEFAULT_MAX_ITERATIONS = 50;
@@ -216,9 +224,7 @@ const DEFAULT_COMPACTION_THRESHOLD = 100_000;
  * Below this output-token budget, the skeleton-first workflow becomes
  * mandatory for EVERY new file (not just files over ~80 lines) — a low
  * budget means even a moderately-sized file's content can get cut off
- * mid-generation. Sarvam-105B (capped at 4096 by the provider) is the
- * motivating case, but this applies to any model configured with a
- * similarly small defaultMaxTokens.
+ * mid-generation. Applies to any model with a small defaultMaxTokens.
  */
 const LOW_OUTPUT_BUDGET_THRESHOLD = 8192;
 
@@ -229,6 +235,7 @@ const _getSystemPromptBase = (
   skillsBlock?: string,
   mcpToolNames?: string[],
   outputTokenBudget?: number,
+  canAskUser?: boolean,
 ): string => {
   const isLowOutputBudget = !!outputTokenBudget && outputTokenBudget <= LOW_OUTPUT_BUDGET_THRESHOLD;
 
@@ -326,6 +333,7 @@ WHEN TO EXPLORE (only when actually needed):
 - Do NOT explore before creating brand-new files — just write them directly.`;
 
   const parts = [base];
+  if (canAskUser) parts.push(ASK_USER_GUIDANCE);
   if (mcpToolNames && mcpToolNames.length > 0) {
     parts.push(
       `MCP TOOLS (external servers — call these like any other tool):\n` +
@@ -379,6 +387,17 @@ function buildMCPAdapters(mcpManager: MCPServerManager | undefined, serverNames:
   return adapters;
 }
 
+/** The `ask_user` tool as a code tool. It runs alone: nothing else should happen while the user decides. */
+function buildAskUserTool(handler: AskUserHandler): ICodeTool {
+  return {
+    name: ASK_USER_TOOL.name,
+    description: ASK_USER_TOOL.description,
+    parameters: ASK_USER_TOOL.parameters,
+    access: () => EXCLUSIVE,
+    execute: (args, ctx) => runAskUser(handler, args, ctx.signal),
+  };
+}
+
 export class CodeAgent {
   private orchestrator: ModelOrchestrator;
   private workspace: WorkspaceManager;
@@ -394,9 +413,9 @@ export class CodeAgent {
   private _mcpManager?: MCPServerManager;
   private _mcpServerNames: string[] = [];
   private _harness?: string;
-  private _stopped = false;
   private toolExecution: { parallel: boolean; maxConcurrency: number };
-  /** Aborted by stop(): kills running commands and skips queued tool calls. */
+  private _askUser?: AskUserHandler;
+  /** Aborted by stop(): cancels whatever the turn is doing (see core/abort.ts). */
   private _turnAbort?: AbortController;
 
   constructor(config: CodeAgentConfig) {
@@ -418,6 +437,7 @@ export class CodeAgent {
     this._mcpServerNames = config.mcpServerNames ?? [];
     this._harness = config.harness;
     this.toolExecution = resolveToolExecutionSettings(config.toolExecution);
+    this._askUser = config.askUser;
 
     this.tools = [
       ReadFileTool,
@@ -427,6 +447,7 @@ export class CodeAgent {
       GrepTool,
       BashTool,
       ...(this.depth < this.maxDepth ? [SpawnCodeAgentTool] : []),
+      ...(config.askUser ? [buildAskUserTool(config.askUser)] : []),
       ...buildMCPAdapters(config.mcpManager, config.mcpServerNames ?? []),
     ];
   }
@@ -576,15 +597,21 @@ ${directive ? `\n${directive}` : ''}`;
    * Runs the model → tools → model loop until no more tool calls or max iterations.
    */
   async chat(userMessage: string, onChunk?: (text: string) => void): Promise<AgentResponse> {
+    // Created before the first await, so a stop() right after this call is never
+    // lost. A child agent's turn also stops with its parent's.
+    const turn = linkedController();
+    this._turnAbort = turn.controller;
     // Meter the whole turn (agent calls, compaction summaries, child agents
     // sharing this orchestrator). Nested turns — e.g. a host's Deep Run turn
     // wrapping this call — share the outer accumulator.
     this.orchestrator.beginTurn();
     let result: AgentResponse;
     try {
-      result = await this.runTurn(userMessage, onChunk);
+      result = await runWithAbortSignal(turn.signal, () => this.runTurn(userMessage, turn.signal, onChunk));
     } finally {
       this._lastTurnUsage = this.orchestrator.endTurn();
+      turn.dispose();
+      if (this._turnAbort === turn.controller) this._turnAbort = undefined;
     }
     return { ...result, turnUsage: this._lastTurnUsage, contextTokens: this.getContextSize().tokens };
   }
@@ -630,6 +657,12 @@ ${directive ? `\n${directive}` : ''}`;
     return { beforeTokens: before.tokens, afterTokens: after.tokens, beforeMessages: before.messages, afterMessages: after.messages, usage };
   }
 
+  /** The configured compaction threshold, lowered for a model with a small context window. */
+  private compactionThresholdForModel(): number {
+    const model = this.orchestrator.getReasoningModel?.();
+    return compactionThresholdFor(this.compactionThreshold, model?.getContextWindow?.(), model?.getDefaultMaxTokens?.());
+  }
+
   private async compactHistory(keepMessages: number, currentGoal?: string): Promise<void> {
     this.history = await condenseHistory(this.history, this.orchestrator, keepMessages + 1, {
       directive: this.workspace.getDirectivePrompt() || undefined,
@@ -637,7 +670,11 @@ ${directive ? `\n${directive}` : ''}`;
     });
   }
 
-  private async runTurn(userMessage: string, onChunk?: (text: string) => void): Promise<AgentResponse> {
+  private async runTurn(
+    userMessage: string,
+    signal: AbortSignal,
+    onChunk?: (text: string) => void,
+  ): Promise<AgentResponse> {
     // Code mode has no persona concept, but `logger`'s persona context is a
     // process-wide singleton that Chat mode sets and never resets — an
     // embedding app running both modes in the same long-lived process (e.g.
@@ -653,13 +690,19 @@ ${directive ? `\n${directive}` : ''}`;
       ? this.tools.filter((t) => t.name.includes('__')).map((t) => t.name)
       : undefined;
     const outputTokenBudget = this.orchestrator.getReasoningModel().getDefaultMaxTokens();
-    const systemPrompt = this._lastSystemPrompt = _getSystemPromptBase(this.workspace.getWorkspaceDir(), directive || undefined, skillsBlock, mcpToolNames, outputTokenBudget);
+    const systemPrompt = this._lastSystemPrompt = _getSystemPromptBase(this.workspace.getWorkspaceDir(), directive || undefined, skillsBlock, mcpToolNames, outputTokenBudget, !!this._askUser);
 
     // Cross-turn compaction: this.history (user messages + final answers) grows
     // every turn and was never compacted — only the in-loop message array was.
-    if (this.compactionThreshold > 0 && this.getContextSize().tokens > this.compactionThreshold) {
-      logger.info(`[CodeAgent] Carried context over ${this.compactionThreshold} tokens — compacting history before this turn`);
-      await this.compactHistory(DEFAULT_KEEP_HISTORY_MESSAGES, userMessage);
+    const compactAt = this.compactionThresholdForModel();
+    if (compactAt > 0 && this.getContextSize().tokens > compactAt) {
+      logger.info(`[CodeAgent] Carried context over ${compactAt} tokens — compacting history before this turn`);
+      try {
+        await this.compactHistory(DEFAULT_KEEP_HISTORY_MESSAGES, userMessage);
+      } catch (error) {
+        // Stopped mid-compaction: the history is untouched and the loop below exits.
+        if (!signal.aborted) throw error;
+      }
     }
 
     // Build message history: system + history + new user message
@@ -706,19 +749,17 @@ ${directive ? `\n${directive}` : ''}`;
     let continueInjected = false;
     let wrapUpInjected = false;
 
-    // Reset stop flag at the start of each chat() so the agent is immediately reusable
-    this._stopped = false;
-    const turnAbort = new AbortController();
-    this._turnAbort = turnAbort;
+    const markStopped = () => {
+      logger.info('[CodeAgent] Stopped by user');
+      finalContent = STOPPED_BY_USER;
+      stopReason = 'stopped';
+    };
     const turnStart = Date.now();
     const timing: TurnTiming = { totalMs: 0, llmMs: 0, toolMs: 0, toolBatches: 0, maxBatchSize: 0, maxCallsPerResponse: 0, parallelSavedMs: 0 };
 
     for (let i = 0; i < this.maxIterations; i++) {
-      // Cooperative stop: set by stop() (Ctrl+C or HTTP stop endpoint)
-      if (this._stopped) {
-        logger.info('[CodeAgent] Stop requested — exiting after current step');
-        finalContent = '[Task stopped by user]';
-        stopReason = 'stopped';
+      if (signal.aborted) {
+        markStopped();
         break;
       }
 
@@ -786,6 +827,10 @@ ${directive ? `\n${directive}` : ''}`;
         consecutiveApiErrors = 0; // reset on success
         consecutiveToolCallErrors = 0; // reset on success
       } catch (error) {
+        if (signal.aborted) {
+          markStopped();
+          break;
+        }
         const msg = error instanceof Error ? error.message : String(error);
         logger.error(`[CodeAgent] Model error: ${msg}`);
 
@@ -965,6 +1010,7 @@ ${directive ? `\n${directive}` : ''}`;
             const ctx: CodeToolContext = {
               workspaceDir: this.workspace.getWorkspaceDir(),
               lsp: this.lsp,
+              signal,
               depth: this.depth,
               maxDepth: this.maxDepth,
             };
@@ -1013,6 +1059,12 @@ ${directive ? `\n${directive}` : ''}`;
         // Non-fatal: log and let the next iteration try again
         logger.warn(`[CodeAgent] API error ${consecutiveApiErrors}/${MAX_CONSECUTIVE_API_ERRORS}: ${msg}`);
         continue;
+      }
+
+      // A stop that raced with the response: act on nothing in it.
+      if (signal.aborted) {
+        markStopped();
+        break;
       }
 
       // Wrap all post-API processing in a try/catch so an unexpected exception during tool
@@ -1068,12 +1120,12 @@ ${directive ? `\n${directive}` : ''}`;
       // MAX_EMPTY_RESPONSES, even with abundant maxIterations remaining.
       const promptTokens = response.usage?.promptTokens ?? 0;
       if (
-        this.compactionThreshold > 0 &&
-        promptTokens > this.compactionThreshold &&
+        compactAt > 0 &&
+        promptTokens > compactAt &&
         !compactedThisIteration
       ) {
         logger.warn(
-          `[CodeAgent] Context at ${promptTokens} tokens (threshold: ${this.compactionThreshold}) — compacting in-loop history`,
+          `[CodeAgent] Context at ${promptTokens} tokens (threshold: ${compactAt}) — compacting in-loop history`,
         );
         compactedThisIteration = true;
         try {
@@ -1083,7 +1135,7 @@ ${directive ? `\n${directive}` : ''}`;
           logger.info(`[CodeAgent] In-loop compaction complete: ${messages.length} messages after compaction`);
         } catch (compactErr) {
           // Non-fatal: log and continue with uncompacted messages
-          logger.error('[CodeAgent] In-loop compaction failed, continuing without compaction', compactErr);
+          if (!signal.aborted) logger.error('[CodeAgent] In-loop compaction failed, continuing without compaction', compactErr);
         }
       }
       // ────────────────────────────────────────────────────────────────────────
@@ -1149,7 +1201,7 @@ ${directive ? `\n${directive}` : ''}`;
               messages.splice(0, messages.length, ...compacted);
               logger.info(`[CodeAgent] Forced compaction complete: ${messages.length} messages after compaction`);
             } catch (compactErr) {
-              logger.error('[CodeAgent] Forced compaction failed, falling back to a recovery nudge', compactErr);
+              if (!signal.aborted) logger.error('[CodeAgent] Forced compaction failed, falling back to a recovery nudge', compactErr);
             }
           }
 
@@ -1269,12 +1321,17 @@ ${directive ? `\n${directive}` : ''}`;
       const batch = await runToolBatch(scheduled, {
         parallel: this.toolExecution.parallel,
         maxConcurrency: this.toolExecution.maxConcurrency,
-        signal: turnAbort.signal,
+        signal,
       });
       timing.toolMs += batch.stats.wallMs;
       timing.parallelSavedMs += Math.max(0, batch.stats.serialMs - batch.stats.wallMs);
       timing.toolBatches++;
       timing.maxBatchSize = Math.max(timing.maxBatchSize, batch.stats.maxGroupSize);
+      if (signal.aborted) {
+        // The results are of no further use: the turn ends here.
+        markStopped();
+        break;
+      }
       if (batch.stats.maxGroupSize > 1) {
         logger.debug(
           `[CodeAgent] Ran ${scheduled.length} tool call(s) in ${batch.stats.groups} group(s): ` +
@@ -1314,6 +1371,9 @@ ${directive ? `\n${directive}` : ''}`;
       if (_postApiError) continue;
     }
 
+    // Stopped during the last allowed step.
+    if (signal.aborted && finalContent !== STOPPED_BY_USER) markStopped();
+
     if (!finalContent) {
       finalContent = '[Max iterations reached without a final response]';
       stopReason = 'max-iterations';
@@ -1345,7 +1405,6 @@ ${directive ? `\n${directive}` : ''}`;
       `[CodeAgent] Turn timing: total ${timing.totalMs}ms, model ${timing.llmMs}ms, tools ${timing.toolMs}ms` +
         (timing.parallelSavedMs > 0 ? ` (parallel saved ${timing.parallelSavedMs}ms, max ${timing.maxBatchSize} concurrent)` : ''),
     );
-    if (this._turnAbort === turnAbort) this._turnAbort = undefined;
 
     return { content: finalContent, toolsUsed, iterations, tokenUsage: this.orchestrator.getTokenUsage(), truncationEvents, stopReason, timing };
   }
@@ -1449,6 +1508,7 @@ Keep the summary concise but complete. Focus on what would help continue the wor
       });
       summaryContent = summaryResponse.content.trim();
     } catch (err) {
+      if (isAbortError(err)) throw err;
       // Fallback: strip middle tool results to their first line only
       logger.warn('[CodeAgent] Compaction summary failed, falling back to tool-result stripping');
       const stripped = middleMessages.map((msg) => {
@@ -1531,11 +1591,12 @@ Keep the summary concise but complete. Focus on what would help continue the wor
   }
 
   /**
-   * Stop the current run: running commands are killed, queued tool calls are
-   * skipped, and the loop exits before the next model call.
+   * Stop the current run now: the in-flight model call and retry waits are
+   * cancelled, running commands are killed, MCP calls are cancelled, queued tool
+   * calls are skipped and child agents stop too. chat() then resolves with
+   * stopReason 'stopped'.
    */
   stop(): void {
-    this._stopped = true;
     this._turnAbort?.abort();
   }
 
@@ -1584,6 +1645,7 @@ Keep the summary concise but complete. Focus on what would help continue the wor
                     depth: this.depth + 1,
                     maxDepth: this.maxDepth,
                     toolExecution: this.toolExecution,
+                    askUser: this._askUser,
                   });
                   // Share the parent's LSP manager so servers don't restart
                   child.lsp = this.lsp;

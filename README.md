@@ -199,22 +199,20 @@ Configuration is stored at `~/.config/jiva-nodejs/config.json` (Linux/macOS) or 
 }
 ```
 
-**Sarvam (sarvam-105b)** — fully supported reasoning model with internal chain-of-thought. Jiva handles Sarvam's XML-format tool calls transparently and recovers automatically when large file writes hit the token limit.
+**Sarvam** — Sarvam's own models and the Token Factory open models, on one endpoint. Jiva sets the reply budget, rate limit and image input per model and tracks cost in rupees; see the [Sarvam guide](docs/user-guides/SARVAM.md).
 ```json
 {
   "models": {
     "reasoning": {
-      "endpoint": "https://api.sarvam.ai/v1/chat/completions",
+      "endpoint": "https://api.sarvam.ai/v2/chat/completions",
       "apiKey": "your-sarvam-key",
       "model": "sarvam-105b",
       "type": "reasoning",
-      "reasoningEffortStrategy": "api_param",
-      "defaultMaxTokens": 4096
+      "reasoningEffortStrategy": "api_param"
     }
   }
 }
 ```
-> Sarvam's API caps completion output at 4096 tokens. Tasks needing larger single outputs (e.g. writing a big file in one shot) will be limited by this — the [benchmark](#benchmarking) flags such failures as `[output-limited]`.
 
 **Ollama (local)**
 ```json

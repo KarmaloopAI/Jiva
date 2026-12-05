@@ -13,6 +13,7 @@ import {
   ListToolsResultSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { MCPError } from '../utils/errors.js';
+import { AbortedError, currentAbortSignal, linkedController, throwIfAborted } from '../core/abort.js';
 import { logger } from '../utils/logger.js';
 import { Tool } from '../models/base.js';
 
@@ -192,7 +193,11 @@ export class MCPClient {
   /**
    * Execute a tool call
    */
-  async executeTool(toolName: string, args: Record<string, any>): Promise<any> {
+  async executeTool(
+    toolName: string,
+    args: Record<string, any>,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<any> {
     // Parse server name and actual tool name
     const [serverName, ...toolParts] = toolName.split('__');
 
@@ -212,13 +217,23 @@ export class MCPClient {
       throw new MCPError(`MCP server '${serverName}' not connected`, serverName);
     }
 
+    // Aborting rejects the call at once and sends the server a cancellation
+    // notification (per request: the SDK never removes its abort listener).
+    const signal = options.signal ?? currentAbortSignal();
+    throwIfAborted(signal);
+    const request = linkedController(signal);
+
     try {
       logger.debug(`Executing tool: ${toolName}`, args);
 
-      const result = await connection.client.callTool({
-        name: actualToolName,
-        arguments: args,
-      });
+      const result = await connection.client.callTool(
+        {
+          name: actualToolName,
+          arguments: args,
+        },
+        undefined,
+        { signal: request.signal },
+      );
 
       logger.debug(`Tool result from ${toolName}:`, result);
 
@@ -250,10 +265,13 @@ export class MCPClient {
 
       return result;
     } catch (error) {
+      if (signal?.aborted) throw new AbortedError();
       throw new MCPError(
         `Failed to execute tool '${toolName}': ${error instanceof Error ? error.message : String(error)}`,
         serverName
       );
+    } finally {
+      request.dispose();
     }
   }
 

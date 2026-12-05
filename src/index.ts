@@ -44,11 +44,22 @@ export type { OpenRouterConfig, OpenRouterProviderEndpoint, OpenRouterRoutingInf
 export { TokenTracker } from './models/token-tracker.js';
 export type { TurnUsage, CostSource, TokenUsageSnapshot, CallPurpose } from './models/token-tracker.js';
 export { resolveModelPrice, computeCost, parsePricing } from './models/pricing.js';
-export type { ModelPricing, ResolvedPrice } from './models/pricing.js';
+export type { ModelPricing, ResolvedPrice, Currency } from './models/pricing.js';
+
+// Sarvam: v2 endpoint, per-model limits and the rupee price list
+export { SARVAM_ENDPOINT, SARVAM_MODELS, sarvamModel, sarvamEndpoint, isSarvamEndpoint, applySarvamDefaults } from './models/sarvam.js';
+export type { SarvamModel } from './models/sarvam.js';
 
 // Process self-protection (embedding apps register their identity once)
 export { registerHostIdentity, getHostIdentity, checkShellCommand, isShellToolName, describeHostForPrompt } from './core/process-guard.js';
 export type { HostIdentity, ShellCheck } from './core/process-guard.js';
+
+// Stopping a turn
+export { AbortedError, STOPPED_BY_USER, isAbortError, runWithAbortSignal, currentAbortSignal } from './core/abort.js';
+
+// Asking the user (the `ask_user` tool; hosts supply the handler)
+export { ASK_USER_TOOL, ASK_USER_TOOL_NAME, parseAskUserArgs, formatAskUserResult } from './core/ask-user.js';
+export type { AskUserHandler, AskUserContext, UserQuestion, UserQuestionOption, UserAnswer } from './core/ask-user.js';
 
 // Parallel tool execution
 export { resolveToolExecutionSettings, DEFAULT_MAX_TOOL_CONCURRENCY } from './core/tool-scheduler.js';

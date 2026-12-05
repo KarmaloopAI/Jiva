@@ -53,6 +53,8 @@ export interface ConversationMetadata {
   totalTokens?: number;
   /** Lifetime cost in USD, summed over turns whose cost was known. */
   totalCostUsd?: number;
+  /** The same for turns priced in rupees (Sarvam). */
+  totalCostInr?: number;
   /** Code-mode specific context — see CodeConversationMeta. Only meaningful when type === 'code'. */
   mcpServers?: string[];
   maxIterations?: number;

@@ -74,6 +74,7 @@ Several independent searches can be issued in the same response — they run in 
         await searchDir(searchPath, regex, ctx.workspaceDir, results, includePattern, {
           max: MAX_MATCHES,
           truncated: () => { truncated = true; },
+          signal: ctx.signal,
         });
       }
     } catch (e) {
@@ -134,7 +135,7 @@ async function searchDir(
   workspaceDir: string,
   results: string[],
   include: string | undefined,
-  opts: { max: number; truncated: () => void },
+  opts: { max: number; truncated: () => void; signal?: AbortSignal },
 ): Promise<void> {
   if (results.length >= opts.max) { opts.truncated(); return; }
 
@@ -142,6 +143,7 @@ async function searchDir(
   try { entries = await fs.promises.readdir(dirPath, { withFileTypes: true }); } catch { return; }
 
   for (const entry of entries) {
+    if (opts.signal?.aborted) return;
     if (results.length >= opts.max) { opts.truncated(); return; }
 
     if (entry.isDirectory()) {

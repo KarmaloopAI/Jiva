@@ -157,7 +157,7 @@ export function setupChatRoutes(app: Express, sessionManager: SessionManager): v
   });
 
   /**
-   * Stop an ongoing agent turn (cooperative stop — finishes current step then exits)
+   * Stop an ongoing agent turn (cancels the in-flight model call and tools)
    * POST /api/chat/stop
    */
   app.post('/api/chat/stop', async (req: Request, res: Response) => {
@@ -169,7 +169,7 @@ export function setupChatRoutes(app: Express, sessionManager: SessionManager): v
         return;
       }
       agent.stop();
-      res.status(200).json({ success: true, message: 'Stop signal sent — agent will halt after current step' });
+      res.status(200).json({ success: true, message: 'Stop signal sent' });
     } catch (error) {
       logger.error('[API] Failed to stop agent:', error);
       res.status(500).json({ error: 'Failed to send stop signal', message: error instanceof Error ? error.message : 'Unknown error' });

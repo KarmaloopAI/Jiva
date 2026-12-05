@@ -7,6 +7,7 @@
  */
 
 import { condenseHistory, COMPACTION_MARKER } from './summarize.js';
+import { compactionThresholdFor } from '../models/request-limits.js';
 import type { CompactionResult } from './agent-interface.js';
 import { TokenTracker, type TurnUsage } from '../models/token-tracker.js';
 import { turnTokenUsage } from './conversation-manager.js';
@@ -24,6 +25,8 @@ import { logger } from '../utils/logger.js';
 import { OrchestrationLogger, orchestrationLogger } from '../utils/orchestration-logger.js';
 import { Message } from '../models/base.js';
 import type { ToolCallRecord } from './worker-agent.js';
+import { STOPPED_BY_USER, linkedController, runWithAbortSignal, throwIfAborted } from './abort.js';
+import type { AskUserHandler } from './ask-user.js';
 
 export interface DualAgentConfig {
   orchestrator: ModelOrchestrator;
@@ -56,6 +59,22 @@ export interface DualAgentConfig {
   orchestrationLogger?: OrchestrationLogger;
   /** Parallel tool execution for the Worker (config `toolExecution`). */
   toolExecution?: import('./tool-scheduler.js').ToolExecutionSettingsInput;
+  /**
+   * Shows the user a question the model asked (the `ask_user` tool) and returns
+   * the answers. The tool is only offered when this is set. Sub-agents inherit it.
+   */
+  askUser?: AskUserHandler;
+}
+
+/** What a turn has produced so far — enough to report it if the user stops it. */
+interface TurnProgress {
+  userMessageRecorded: boolean;
+  plan?: { subtasks: string[]; reasoning: string };
+  results: { subtask: string; result: string; accepted: boolean }[];
+  toolsUsed: string[];
+  /** Parallel to `toolsUsed`, so the HTTP layer can surface tool arguments. */
+  toolCalls: ToolCallRecord[];
+  iterations: number;
 }
 
 export interface DualAgentResponse {
@@ -74,6 +93,8 @@ export interface DualAgentResponse {
   turnUsage?: TurnUsage;
   /** Estimated tokens of the conversation carried into the next turn. */
   contextTokens?: number;
+  /** 'stopped' when the user stopped the turn before it finished. */
+  stopReason?: 'completed' | 'stopped';
 }
 
 export class DualAgent {
@@ -97,7 +118,8 @@ export class DualAgent {
   private readonly orchLogger: OrchestrationLogger;
 
   private userConversationHistory: Message[] = [];
-  private _stopped = false;
+  /** Aborted by stop(): cancels whatever the turn is doing (see abort.ts). */
+  private _turnAbort?: AbortController;
 
   constructor(config: DualAgentConfig) {
     this.orchestrator = config.orchestrator;
@@ -148,6 +170,10 @@ export class DualAgent {
       }
     );
     this.worker.setAgentSpawner(this.agentSpawner);
+    if (config.askUser) {
+      this.worker.setAskUser(config.askUser);
+      this.agentSpawner.setAskUser(config.askUser);
+    }
 
     logger.info('[*] Two-agent system initialized (Manager + Worker)');
     logger.info(`[*] Agent spawn depth limit: ${this.maxAgentDepth} (${this.maxAgentDepth === 1 ? 'only Manager can spawn' : `${this.maxAgentDepth} levels deep`})`);
@@ -253,22 +279,40 @@ VALIDATION GUIDANCE:
   }
 
   /**
-   * Process user message using dual-agent architecture
+   * Stop the running turn now: the in-flight model call and retry waits are
+   * cancelled, tool and MCP calls are cancelled, and sub-agents stop too.
+   * chat() then resolves with stopReason 'stopped'.
    */
-  /** Signal the agent to stop after the current subtask completes. */
   stop(): void {
-    this._stopped = true;
+    this._turnAbort?.abort();
   }
 
+  /** Process user message using dual-agent architecture */
   async chat(userMessage: string): Promise<DualAgentResponse> {
+    // Created before the first await, so a stop() right after this call is never
+    // lost. A sub-agent's turn also stops with its parent's.
+    const turn = linkedController();
+    this._turnAbort = turn.controller;
     // Meter the whole turn: Manager, Worker, review, synthesis, condense,
     // sub-agents sharing this orchestrator. Nested turns share the outer one.
     this.orchestrator.beginTurn();
     let result: DualAgentResponse;
     try {
-      result = await this.runTurn(userMessage);
+      result = await runWithAbortSignal(turn.signal, async () => {
+        const progress: TurnProgress = {
+          userMessageRecorded: false, results: [], toolsUsed: [], toolCalls: [], iterations: 0,
+        };
+        try {
+          return await this.runTurn(userMessage, progress);
+        } catch (error) {
+          if (!turn.signal.aborted) throw error;
+          return await this.finishStoppedTurn(userMessage, progress);
+        }
+      });
     } finally {
       this._lastTurnUsage = this.orchestrator.endTurn();
+      turn.dispose();
+      if (this._turnAbort === turn.controller) this._turnAbort = undefined;
     }
     return { ...result, turnUsage: this._lastTurnUsage, contextTokens: this.getContextSize().tokens };
   }
@@ -310,8 +354,41 @@ VALIDATION GUIDANCE:
     return { beforeTokens: before.tokens, afterTokens: after.tokens, beforeMessages: before.messages, afterMessages: after.messages, usage: this._lastTurnUsage };
   }
 
-  private async runTurn(userMessage: string): Promise<DualAgentResponse> {
-    this._stopped = false; // reset for new turn
+  /**
+   * Record a stopped turn: the history keeps the request and what was finished,
+   * so "continue" on the next turn has something to go on.
+   */
+  private async finishStoppedTurn(userMessage: string, progress: TurnProgress): Promise<DualAgentResponse> {
+    logger.info('[DualAgent] Stopped by user');
+    if (!progress.userMessageRecorded) {
+      this.userConversationHistory.push({ role: 'user', content: userMessage });
+    }
+    const done = progress.results.filter((r) => r.accepted).map((r) => `- ${r.subtask}`);
+    const content = done.length ? `${STOPPED_BY_USER}\n\nCompleted before stopping:\n${done.join('\n')}` : STOPPED_BY_USER;
+    this.userConversationHistory.push({ role: 'assistant', content });
+
+    if (this.autoSave && this.conversationManager) {
+      await this.conversationManager.autoSave(
+        this.userConversationHistory,
+        this.workspace.getWorkspaceDir(),
+        this.orchestrator,
+        'chat',
+        turnTokenUsage(this.orchestrator.peekTurn()),
+      );
+    }
+
+    return {
+      content,
+      iterations: progress.iterations,
+      toolsUsed: progress.toolsUsed,
+      toolCalls: progress.toolCalls,
+      plan: progress.plan,
+      tokenUsage: this.orchestrator.getTokenUsage(),
+      stopReason: 'stopped',
+    };
+  }
+
+  private async runTurn(userMessage: string, progress: TurnProgress): Promise<DualAgentResponse> {
     logger.info('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
     logger.info(`>> User: ${userMessage}`);
     logger.info('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
@@ -326,12 +403,14 @@ VALIDATION GUIDANCE:
     // which condensing this history would not shrink.
     {
       const contextTokens = this.getContextSize().tokens;
-      const byTokens = this.compactionThreshold > 0 && contextTokens > this.compactionThreshold;
+      const model = this.orchestrator.getReasoningModel?.();
+      const threshold = compactionThresholdFor(this.compactionThreshold, model?.getContextWindow?.(), model?.getDefaultMaxTokens?.());
+      const byTokens = threshold > 0 && contextTokens > threshold;
       const byMessages = this.userConversationHistory.length > this.maxMessagesBeforeCondense;
 
       if (byTokens || byMessages) {
         const reason = byTokens
-          ? `${contextTokens.toLocaleString()} context tokens > ${this.compactionThreshold.toLocaleString()} threshold`
+          ? `${contextTokens.toLocaleString()} context tokens > ${threshold.toLocaleString()} threshold`
           : `${this.userConversationHistory.length} messages > ${this.maxMessagesBeforeCondense} threshold`;
         logger.info(`[DualAgent] Condensing — ${reason}`);
         this.userConversationHistory = await condenseHistory(
@@ -346,20 +425,17 @@ VALIDATION GUIDANCE:
       }
     }
 
+    throwIfAborted();
+
     // Add user message to history
     this.userConversationHistory.push({
       role: 'user',
       content: userMessage,
     });
+    progress.userMessageRecorded = true;
 
     // Build shared context ONCE per turn (single source of truth)
     const agentContext = this.buildAgentContext();
-
-    const allToolsUsed: string[] = [];
-    // Parallel to `allToolsUsed`: aggregates each worker's `toolCalls` so the
-    // HTTP layer can surface tool arguments to end users.
-    const allToolCalls: ToolCallRecord[] = [];
-    let totalIterations = 0;
 
     // PHASE 1: Manager creates plan
     logger.info('\n[PHASE 1: Planning]');
@@ -374,6 +450,8 @@ VALIDATION GUIDANCE:
     }, agentContext);
 
     this.orchLogger.logPhaseEnd('PLANNING', Date.now() - phaseStartTime);
+    progress.plan = { subtasks: plan.subtasks, reasoning: plan.reasoning };
+    throwIfAborted();
 
     // Conversational short-circuit: skip execution entirely for greetings, thank-yous, etc.
     if (plan.conversational) {
@@ -416,18 +494,14 @@ VALIDATION GUIDANCE:
     const executionStartTime = Date.now();
     this.orchLogger.logPhaseStart('EXECUTION');
 
-    const results: { subtask: string; result: string; accepted: boolean }[] = [];
+    const { results } = progress;
     const subtasksToExecute = plan.subtasks.slice(0, this.maxSubtasks);
     // Max 1 retry per original subtask — keyed by original subtask text (not correction text)
     const MAX_RETRIES_PER_SUBTASK = 1;
     const subtaskRetryCounts = new Map<string, number>();
 
     for (let i = 0; i < subtasksToExecute.length; i++) {
-      // Cooperative stop: set by stop() (Ctrl+C or HTTP stop endpoint)
-      if (this._stopped) {
-        logger.info('[DualAgent] Stop requested — halting subtask execution');
-        break;
-      }
+      throwIfAborted();
 
       const subtask = subtasksToExecute[i];
 
@@ -439,11 +513,12 @@ VALIDATION GUIDANCE:
         context: serializeAgentContext(agentContext, 'worker'),
       }, agentContext);
 
-      totalIterations += 1;
-      allToolsUsed.push(...workerResult.toolsUsed);
+      progress.iterations += 1;
+      progress.toolsUsed.push(...workerResult.toolsUsed);
       if (workerResult.toolCalls) {
-        allToolCalls.push(...workerResult.toolCalls);
+        progress.toolCalls.push(...workerResult.toolCalls);
       }
+      throwIfAborted();
 
       // Manager reviews Worker's result — fast-path for common cases, LLM only for edge cases
       const review = await this.manager.reviewSubtaskResult(subtask, workerResult, userMessage);
@@ -475,6 +550,8 @@ VALIDATION GUIDANCE:
 
     this.orchLogger.logPhaseEnd('EXECUTION', Date.now() - executionStartTime);
 
+    throwIfAborted();
+
     // PHASE 3: Synthesize final response
     logger.info('\n[PHASE 3: Synthesis]');
     logger.info('─────────────────────────────────────────');
@@ -483,7 +560,8 @@ VALIDATION GUIDANCE:
     this.orchLogger.logPhaseStart('SYNTHESIS');
 
     const finalResponse = await this.synthesizeResponse(plan, results, agentContext);
-    totalIterations += 1;
+    progress.iterations += 1;
+    const { iterations: totalIterations, toolsUsed: allToolsUsed, toolCalls: allToolCalls } = progress;
 
     this.orchLogger.logPhaseEnd('SYNTHESIS', Date.now() - synthesisStartTime);
 

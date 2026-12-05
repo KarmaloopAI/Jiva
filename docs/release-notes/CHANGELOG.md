@@ -2,7 +2,12 @@
 
 Consolidated release history. For full per-release details, see the individual files in this directory.
 
-## v0.3.54 — Latest
+## v0.3.55 — Latest
+- `stop()` takes effect at once: in-flight model calls, retry waits, shell process groups, MCP calls and sub-agents are cancelled
+- `ask_user` tool for hosts that can show the user a question
+- Sarvam: v2 API, per-model limits for the Token Factory models, cost tracked in rupees
+
+## v0.3.54
 - Truthful per-turn usage/cost (provider → price list → your price → unknown), context size, saved-totals fix
 - Compaction: manual `compact()` / `/compact`, code-mode cross-turn compaction, chat condense fixes
 - Process safety: the agent can no longer kill its own Node.js process

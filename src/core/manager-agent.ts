@@ -18,6 +18,7 @@ import { WorkerResult } from './worker-agent.js';
 import { Message } from '../models/base.js';
 import { logger } from '../utils/logger.js';
 import { OrchestrationLogger, orchestrationLogger } from '../utils/orchestration-logger.js';
+import { currentAbortSignal, isAbortError } from './abort.js';
 
 export interface ManagerTask {
   userRequest: string;
@@ -191,10 +192,18 @@ Respond ONLY with valid JSON in this exact format (no other text before or after
       content: planPrompt,
     });
 
-    const response = await this.orchestrator.chat({
-      messages: [...this.getSystemMessages(agentContext), ...this.conversationHistory.slice(1)],
-      temperature: 0.1, // Low temperature for deterministic planning
-    });
+    let response;
+    try {
+      response = await this.orchestrator.chat({
+        messages: [...this.getSystemMessages(agentContext), ...this.conversationHistory.slice(1)],
+        temperature: 0.1, // Low temperature for deterministic planning
+      });
+    } catch (error) {
+      // No reply to this prompt (stopped, or the call failed): don't leave it
+      // dangling for the next turn's plan.
+      this.conversationHistory.pop();
+      throw error;
+    }
 
     this.conversationHistory.push({
       role: 'assistant',
@@ -499,6 +508,7 @@ For conversational messages: {"conversational": true, "subtasks": [], "reasoning
 
       return this.parseJsonPlan(cleanupResponse.content);
     } catch (error) {
+      if (isAbortError(error) || currentAbortSignal()?.aborted) throw error;
       // Ultimate fallback: treat the entire raw content as a single subtask
       logger.error('[Manager] LLM cleanup also failed, using raw content as single subtask');
       return {

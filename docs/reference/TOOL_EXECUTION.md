@@ -54,7 +54,7 @@ Instructions for the model are appended **after** the last tool result. These in
 
 ### Cancellation
 
-`CodeAgent.stop()` aborts the turn. Running `bash` commands are killed, and queued calls are skipped with a stub result.
+`stop()` on either agent aborts the turn: queued calls are skipped, running `bash` process groups are ended and MCP calls cancelled, and a call that ignores the abort is no longer waited for after 2 s. See [Stopping a Turn](STOPPING_AND_QUESTIONS.md).
 
 ## Configuration
 

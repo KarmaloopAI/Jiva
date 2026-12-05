@@ -22,9 +22,12 @@ import {
   HarmonyMessage
 } from './harmony.js';
 import { ModelError } from '../utils/errors.js';
+import { AbortedError, currentAbortSignal, linkedController, sleep, throwIfAborted } from '../core/abort.js';
 import { logger } from '../utils/logger.js';
 import { getGoogleADCToken } from './google-adc.js';
 import { resolveModelPrice, computeCost, type ModelPricing, type ResolvedPrice } from './pricing.js';
+import { applySarvamDefaults, isSarvamEndpoint, sarvamModel } from './sarvam.js';
+import { maxTokensThatFits, nearestEffort, parseAllowedEfforts } from './request-limits.js';
 import {
   OpenRouterConfig,
   isOpenRouterModel,
@@ -107,8 +110,8 @@ export interface ModelClientConfig {
    * on their thinking chain before producing output. Without a sufficient budget
    * the model exhausts the default limit (~2048) reasoning and returns empty content.
    *
-   * Sarvam-105B caps completion output at 4096 tokens (requesting more is rejected),
-   * so use 4096 there. Leave unset for Groq/Krutrim.
+   * Sarvam models get a per-model default when this is unset (see sarvam.ts).
+   * Leave unset for Groq/Krutrim.
    */
   defaultMaxTokens?: number;
 
@@ -117,7 +120,7 @@ export interface ModelClientConfig {
    * send in any trailing 60s window. When set, `chat()` waits BEFORE sending
    * a request that would exceed the limit, rather than only reacting to 429s
    * after the fact. Model-agnostic: set this for any provider with a known
-   * hard rate ceiling (e.g. Sarvam's free tier: 40 req/min).
+   * hard rate ceiling. Sarvam models get theirs by default (see sarvam.ts).
    * Default: unset (no proactive throttling, only reactive 429 retry).
    */
   maxRequestsPerMinute?: number;
@@ -158,7 +161,8 @@ export interface ModelClientConfig {
   /**
    * Price for this model, used only when the provider does not report the
    * cost of a call itself (and its /models price list has no entry).
-   * USD per million tokens. See src/models/pricing.ts.
+   * Per million tokens, in USD unless `currency` says otherwise.
+   * See src/models/pricing.ts.
    */
   pricing?: ModelPricing;
 }
@@ -203,8 +207,12 @@ export class ModelClient implements IModel {
    */
   private _streamingRequired = false;
 
+  /** Set once the provider has said which `reasoning_effort` values it accepts. */
+  private _allowedEfforts?: string[];
+
   constructor(config: ModelClientConfig) {
-    this.config = config;
+    // Moves Sarvam configs to v2 and fills in what is known about the model
+    this.config = applySarvamDefaults(config);
   }
 
   /** Price resolution, started lazily the first time a response arrives without a cost. */
@@ -241,6 +249,7 @@ export class ModelClient implements IModel {
     if (price) {
       usage.cost = computeCost(usage, price);
       usage.costSource = price.source;
+      if (price.currency && price.currency !== 'USD') usage.costCurrency = price.currency;
     } else {
       usage.costSource = 'unknown';
     }
@@ -261,6 +270,11 @@ export class ModelClient implements IModel {
     return this.config.type === 'reasoning' || this.config.type === 'tool-calling';
   }
 
+  /** The model's context window in tokens, when known (Sarvam models). */
+  getContextWindow(): number | undefined {
+    return isSarvamEndpoint(this.config.endpoint) ? sarvamModel(this.config.model)?.contextWindow : undefined;
+  }
+
   /** The configured max output tokens for this model instance, if any. */
   getDefaultMaxTokens(): number | undefined {
     return this.config.defaultMaxTokens;
@@ -273,7 +287,7 @@ export class ModelClient implements IModel {
    * quick succession — tool-result turns, title generation, compaction
    * summaries — can never collectively exceed the ceiling.
    */
-  private async throttleIfNeeded(): Promise<void> {
+  private async throttleIfNeeded(signal?: AbortSignal): Promise<void> {
     const limit = this.config.maxRequestsPerMinute;
     if (!limit || limit <= 0) return;
 
@@ -287,7 +301,7 @@ export class ModelClient implements IModel {
       logger.warn(
         `[RateLimiter] ${this.config.model}: at the ${limit} req/min limit, waiting ${(waitMs / 1000).toFixed(1)}s`,
       );
-      await new Promise(resolve => setTimeout(resolve, waitMs));
+      await sleep(waitMs, signal);
       const afterWait = Date.now();
       this.requestTimestamps = this.requestTimestamps.filter(t => afterWait - t < windowMs);
     }
@@ -304,16 +318,23 @@ export class ModelClient implements IModel {
     // (before any tokens are sent), so fewer client-side retries are needed.
     const maxRetries = this.isOpenRouter() ? 2 : 4;
     let lastError: Error | null = null;
+    // Stop cancels the request itself and every wait around it (core/abort.ts).
+    const signal = options.signal ?? currentAbortSignal();
+    throwIfAborted(signal);
+
+    // What is actually sent: the options, with a smaller output budget if the first try did not fit
+    let request = options;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       if (attempt > 0) {
-        await new Promise(resolve => setTimeout(resolve, this._lastRetryWait ?? 2000));
+        await sleep(this._lastRetryWait ?? 2000, signal);
       }
 
       try {
-        await this.throttleIfNeeded();
-        return await this.applyPricing(await this.attemptChat(options, isReasoningModel), options.model || this.config.model);
+        await this.throttleIfNeeded(signal);
+        return await this.applyPricing(await this.attemptChat(request, isReasoningModel, signal), options.model || this.config.model);
       } catch (error) {
+        if (signal?.aborted) throw new AbortedError();
         lastError = error as Error;
 
         // Some providers reject non-streaming requests with a 400
@@ -337,11 +358,32 @@ export class ModelClient implements IModel {
           continue; // retry immediately, this time with stream:true
         }
 
+        // Two rejections that say what would be accepted: correct the request and send it again
+        if (error instanceof ModelError && error.message.includes('(400)')) {
+          // e.g. GLM on Sarvam takes low, high and max, but not medium
+          const allowed = this._allowedEfforts ? undefined : parseAllowedEfforts(error.message);
+          if (allowed) {
+            logger.warn(`[ModelClient] ${this.config.model}: reasoning effort must be one of ${allowed.join(', ')}; using the nearest.`);
+            this._allowedEfforts = allowed;
+            this._lastRetryWait = 0;
+            continue;
+          }
+          // A long history left less room than the configured output budget
+          const fits = maxTokensThatFits(error.message);
+          if (fits !== undefined && request.maxTokens !== fits) {
+            logger.warn(`[ModelClient] ${this.config.model}: asking for ${fits} output tokens so the request fits the context window.`);
+            request = { ...request, maxTokens: fits };
+            this._lastRetryWait = 0;
+            continue;
+          }
+        }
+
         // Retry on transient errors: 403 (WAF), 429 (rate limit), 500/502/503/504 (server errors)
         if (error instanceof ModelError) {
           const is429 = error.message.includes('(429)');
           const shouldRetry =
-            (!this.isOpenRouter() && error.message.includes('(403)')) ||  // WAF blocking (on OpenRouter 403 = moderation/budget: not transient)
+            // WAF blocking. Not on OpenRouter (403 = moderation/budget), nor a rejected key (Sarvam answers 403)
+            (!this.isOpenRouter() && error.message.includes('(403)') && !error.message.includes('invalid_api_key')) ||
             error.message.includes('(408)') ||  // Request timeout (OpenRouter)
             is429 ||                            // Rate limiting
             error.message.includes('(500)') ||  // Internal server error
@@ -585,7 +627,8 @@ export class ModelClient implements IModel {
 
     // ── Reasoning effort ────────────────────────────────────────────────────
     // Per-call value takes precedence over model-level default.
-    const effort = options.reasoningEffort ?? this.config.defaultReasoningEffort;
+    const wanted = options.reasoningEffort ?? this.config.defaultReasoningEffort;
+    const effort = wanted && this._allowedEfforts ? nearestEffort(wanted, this._allowedEfforts) : wanted;
     // OpenRouter normalises reasoning control itself, so default to the API
     // param there rather than also injecting a "Reasoning: x" system message.
     const strategy = this.config.reasoningEffortStrategy ?? (isOpenRouter ? 'api_param' : 'both');
@@ -678,7 +721,14 @@ export class ModelClient implements IModel {
     return { requestBody, useHarmony, useStream };
   }
 
-  private async attemptChat(options: ChatCompletionOptions, isReasoningModel: boolean): Promise<ModelResponse> {
+  private async attemptChat(
+    options: ChatCompletionOptions,
+    isReasoningModel: boolean,
+    signal?: AbortSignal,
+  ): Promise<ModelResponse> {
+    // One controller per request: fetch keeps its abort listener until the
+    // response is collected, and a long turn makes hundreds of requests.
+    const request = linkedController(signal);
     try {
       const { requestBody, useHarmony, useStream } = this.buildRequestBody(options, isReasoningModel);
 
@@ -707,6 +757,7 @@ export class ModelClient implements IModel {
           'Accept': useStream ? 'text/event-stream' : 'application/json',
         },
         body: JSON.stringify(requestBody),
+        signal: request.signal,
       });
 
       if (!response.ok) {
@@ -897,6 +948,9 @@ export class ModelClient implements IModel {
         };
       }
     } catch (error) {
+      if (signal?.aborted) {
+        throw new AbortedError();
+      }
       if (error instanceof ModelError) {
         throw error;
       }
@@ -905,6 +959,8 @@ export class ModelClient implements IModel {
         `Failed to communicate with API: ${error instanceof Error ? error.message : String(error)}`,
         this.config.model
       );
+    } finally {
+      request.dispose();
     }
   }
 

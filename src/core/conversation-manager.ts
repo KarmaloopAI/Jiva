@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { Message } from '../models/base.js';
 import { logger } from '../utils/logger.js';
 import { ModelOrchestrator } from '../models/orchestrator.js';
+import { isAbortError } from './abort.js';
 import { StorageProvider } from '../storage/provider.js';
 import { SavedConversation } from '../storage/types.js';
 
@@ -30,15 +31,17 @@ export interface TurnTokenUsage {
   completionTokens: number;
   totalTokens: number;
   costUsd?: number;
+  costInr?: number;
 }
 
 /** Map an orchestrator TurnUsage to what saveConversation adds to stored totals. */
-export function turnTokenUsage(t: { promptTokens: number; completionTokens: number; totalTokens: number; costUsd?: number }): TurnTokenUsage {
+export function turnTokenUsage(t: { promptTokens: number; completionTokens: number; totalTokens: number; costUsd?: number; costInr?: number }): TurnTokenUsage {
   return {
     promptTokens: t.promptTokens,
     completionTokens: t.completionTokens,
     totalTokens: t.totalTokens,
     ...(typeof t.costUsd === 'number' ? { costUsd: t.costUsd } : {}),
+    ...(typeof t.costInr === 'number' ? { costInr: t.costInr } : {}),
   };
 }
 
@@ -188,6 +191,9 @@ export class ConversationManager {
       totalTokens: (existingData?.metadata?.totalTokens ?? 0) + (tokenUsage?.totalTokens ?? 0),
       ...(typeof tokenUsage?.costUsd === 'number' || existingData?.metadata?.totalCostUsd !== undefined
         ? { totalCostUsd: (existingData?.metadata?.totalCostUsd ?? 0) + (tokenUsage?.costUsd ?? 0) }
+        : {}),
+      ...(typeof tokenUsage?.costInr === 'number' || existingData?.metadata?.totalCostInr !== undefined
+        ? { totalCostInr: (existingData?.metadata?.totalCostInr ?? 0) + (tokenUsage?.costInr ?? 0) }
         : {}),
       mcpServers: codeMeta?.mcpServers ?? existingData?.metadata?.mcpServers,
       maxIterations: codeMeta?.maxIterations ?? existingData?.metadata?.maxIterations,
@@ -357,6 +363,8 @@ export class ConversationManager {
 
       return title || 'Untitled Conversation';
     } catch (error) {
+      // The turn was stopped: keep the heuristic title the save already used.
+      if (isAbortError(error)) throw error;
       logger.error('Failed to generate title', error);
       // Fallback: use first user message
       const firstUserMsg = messages.find(msg => msg.role === 'user');

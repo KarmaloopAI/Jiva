@@ -296,13 +296,12 @@ gs://<JIVA_GCP_BUCKET>/
 {
   "models": {
     "reasoning": {
-      "endpoint": "https://api.sarvam.ai/v1/chat/completions",
+      "endpoint": "https://api.sarvam.ai/v2/chat/completions",
       "apiKey": "your-key",
       "model": "sarvam-105b",
       "type": "reasoning",
       "useHarmonyFormat": false,
-      "reasoningEffortStrategy": "api_param",
-      "defaultMaxTokens": 8192
+      "reasoningEffortStrategy": "api_param"
     },
     "multimodal": {
       "endpoint": "https://cloud.olakrutrim.com/v1/chat/completions",

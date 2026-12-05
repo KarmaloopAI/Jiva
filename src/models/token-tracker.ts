@@ -38,6 +38,8 @@ export interface TokenUsageSnapshot {
   lastTotalTokens: number;
   /** Lifetime cost in USD, summed over calls with a known price (provider-reported or computed). */
   totalCostUsd: number;
+  /** The same for calls priced in rupees (Sarvam). Never added to the USD figure. */
+  totalCostInr?: number;
   /** Lifetime prompt tokens served from the provider's cache, when reported. */
   cachedTokens?: number;
   /** Lifetime hidden reasoning tokens, when reported. */
@@ -53,6 +55,8 @@ export interface RecordedUsage {
   completionTokens?: number;
   totalTokens?: number;
   cost?: number;
+  /** Currency of `cost`. Absent = USD. */
+  costCurrency?: 'USD' | 'INR';
   costSource?: CostSource;
   cachedTokens?: number;
   reasoningTokens?: number;
@@ -69,8 +73,12 @@ export interface TurnUsage {
   totalTokens: number;
   cachedTokens: number;
   reasoningTokens: number;
-  /** Cost in USD, when every costed call had a known price; undefined when unknown. */
+  /**
+   * Cost of the calls priced in USD, and of those priced in rupees. Both are
+   * undefined when any call had no known price: the turn's cost is then unknown.
+   */
   costUsd?: number;
+  costInr?: number;
   /** 'mixed' when calls used different sources; 'unknown' when any call had no price. */
   costSource: CostSource | 'mixed';
   /** True when any call's token counts were estimated locally. */
@@ -82,7 +90,7 @@ export type CallPurpose = 'agent' | 'auxiliary';
 function emptyTurn(): TurnUsage {
   return {
     calls: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0,
-    cachedTokens: 0, reasoningTokens: 0, costUsd: 0, costSource: 'unknown', estimated: false,
+    cachedTokens: 0, reasoningTokens: 0, costSource: 'unknown', estimated: false,
   };
 }
 
@@ -94,6 +102,7 @@ export class TokenTracker {
   private _lastPromptTokens = 0;
   private _lastTotalTokens = 0;
   private _costUsd = 0;
+  private _costInr = 0;
 
   /** Turn accounting — nested begin/end pairs share one accumulator. */
   private _turnDepth = 0;
@@ -140,7 +149,11 @@ export class TokenTracker {
     const cost = typeof usage?.cost === 'number' ? usage.cost : undefined;
     const costSource: CostSource = cost !== undefined ? (usage?.costSource ?? 'provider') : 'unknown';
 
-    if (cost !== undefined) this._costUsd += cost;
+    const costKey = usage?.costCurrency === 'INR' ? 'costInr' as const : 'costUsd' as const;
+    if (cost !== undefined) {
+      if (costKey === 'costInr') this._costInr += cost;
+      else this._costUsd += cost;
+    }
     this._promptTokens += prompt;
     this._completionTokens += completion;
     this._cachedTokens += cached;
@@ -159,8 +172,8 @@ export class TokenTracker {
       t.cachedTokens += cached;
       t.reasoningTokens += reasoning;
       t.estimated = t.estimated || estimated;
-      if (cost !== undefined && t.costUsd !== undefined) t.costUsd += cost;
-      if (cost === undefined) t.costUsd = undefined; // one unpriced call makes the turn's cost unknown
+      // An unpriced call is remembered in _turnSources; peekTurn() then withholds the cost
+      if (cost !== undefined) t[costKey] = (t[costKey] ?? 0) + cost;
       this._turnSources.add(costSource);
     }
   }
@@ -187,12 +200,10 @@ export class TokenTracker {
   peekTurn(): TurnUsage {
     const t = { ...this._turn };
     const sources = [...this._turnSources];
-    if (sources.length === 0) {
+    if (sources.length === 0 || sources.includes('unknown')) {
       t.costSource = 'unknown';
-      t.costUsd = undefined;
-    } else if (sources.includes('unknown')) {
-      t.costSource = 'unknown';
-      t.costUsd = undefined;
+      delete t.costUsd;
+      delete t.costInr;
     } else {
       t.costSource = sources.length === 1 ? sources[0] : 'mixed';
     }
@@ -208,6 +219,7 @@ export class TokenTracker {
       lastPromptTokens: this._lastPromptTokens,
       lastTotalTokens: this._lastTotalTokens,
       totalCostUsd: this._costUsd,
+      ...(this._costInr ? { totalCostInr: this._costInr } : {}),
       cachedTokens: this._cachedTokens,
       reasoningTokens: this._reasoningTokens,
     };
@@ -222,6 +234,7 @@ export class TokenTracker {
     this._lastPromptTokens = 0;
     this._lastTotalTokens = 0;
     this._costUsd = 0;
+    this._costInr = 0;
   }
 
   // ─── Static helpers ────────────────────────────────────────────────────────

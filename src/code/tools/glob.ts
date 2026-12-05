@@ -44,6 +44,7 @@ Several independent glob searches can be issued in the same response — they ru
       const matches = await glob(pattern, {
         cwd,
         nodir: false,
+        signal: ctx.signal,
         ignore: ['**/node_modules/**', '**/.git/**', '**/dist/**', '**/.next/**'],
       });
 

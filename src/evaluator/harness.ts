@@ -12,6 +12,7 @@
 
 import { logger } from '../utils/logger.js';
 import { EvaluatorAgent } from './evaluator-agent.js';
+import { linkedController, runWithAbortSignal } from '../core/abort.js';
 import type { IAgent } from '../core/agent-interface.js';
 import type { EvaluationContext, HarnessOptions, HarnessResult } from './types.js';
 
@@ -19,6 +20,8 @@ export class EvaluatorHarness {
   private mainAgent: IAgent;
   private evaluatorAgent: EvaluatorAgent;
   private verbose: boolean;
+  /** Aborted by stop(): covers the main agent, the evaluator and its nudges. */
+  private abort?: AbortController;
 
   constructor(
     mainAgent: IAgent,
@@ -36,6 +39,21 @@ export class EvaluatorHarness {
    *   2. Evaluator validates and guides completion.
    */
   async run(userMessage: string, evalCtx?: Partial<EvaluationContext>): Promise<HarnessResult> {
+    const turn = linkedController();
+    this.abort = turn.controller;
+    try {
+      return await runWithAbortSignal(turn.signal, () => this.runPhases(userMessage, turn.signal, evalCtx));
+    } finally {
+      turn.dispose();
+      if (this.abort === turn.controller) this.abort = undefined;
+    }
+  }
+
+  private async runPhases(
+    userMessage: string,
+    signal: AbortSignal,
+    evalCtx?: Partial<EvaluationContext>,
+  ): Promise<HarnessResult> {
     // ── Step 1: Main agent ─────────────────────────────────────────────────
     if (this.verbose) {
       logger.info('[Harness] Main agent processing user request');
@@ -60,7 +78,17 @@ export class EvaluatorHarness {
       targetConversationId: evalCtx?.targetConversationId,
     };
 
-    const evaluation = await this.evaluatorAgent.evaluate(evaluationContext);
+    const stopped = {
+      passed: false, gaps: [], nudgesSent: 0, cyclesRan: 0, evidence: [], summary: 'Stopped by user before the evaluation finished.',
+    };
+    let evaluation = stopped as HarnessResult['evaluation'];
+    if (!signal.aborted) {
+      try {
+        evaluation = await this.evaluatorAgent.evaluate(evaluationContext);
+      } catch (error) {
+        if (!signal.aborted) throw error;
+      }
+    }
 
     if (this.verbose) {
       const outcome = evaluation.passed
@@ -78,8 +106,9 @@ export class EvaluatorHarness {
     };
   }
 
-  /** Stop both agents cooperatively. */
+  /** Stop both agents now. */
   stop(): void {
+    this.abort?.abort();
     this.mainAgent.stop();
   }
 

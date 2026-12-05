@@ -301,7 +301,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
     // fire — use stopCurrentAgent instead, dispatched from rl.on('SIGINT').
     agentRunning = true;
     stopCurrentAgent = () => {
-      spinner.text = chalk.yellow('Stopping after current step…');
+      spinner.text = chalk.yellow('Stopping…');
       if (harness) {
         harness.stop();
       } else {
@@ -633,6 +633,13 @@ async function handleListConversations(agent: IAgent) {
 
 const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
+/** "$0.012", "₹0.45", or both: the two currencies are never added together. */
+function formatCosts(usd?: number, inr?: number): string {
+  const f = (symbol: string, v?: number) =>
+    typeof v === 'number' ? `${symbol}${v !== 0 && v < 0.01 ? v.toPrecision(2) : v.toFixed(3)}` : '';
+  return [f('$', usd), f('₹', inr)].filter(Boolean).join(' + ');
+}
+
 /** One-line usage summary: this turn's tokens + cost (with its source), context size, session total. */
 function formatUsageLine(response: {
   turnUsage?: import('../../models/token-tracker.js').TurnUsage;
@@ -645,9 +652,10 @@ function formatUsageLine(response: {
     const cached = t.cachedTokens ? ` (${k(t.cachedTokens)} cached)` : '';
     const est = t.estimated ? ' ~est' : '';
     let cost = '';
-    if (typeof t.costUsd === 'number') {
+    const amounts = formatCosts(t.costUsd, t.costInr);
+    if (amounts) {
       const src = t.costSource === 'provider' ? '' : t.costSource === 'catalog' ? ' price list' : t.costSource === 'config' ? ' your price' : ' mixed';
-      cost = ` · $${t.costUsd < 0.01 ? t.costUsd.toPrecision(2) : t.costUsd.toFixed(3)}${src}`;
+      cost = ` · ${amounts}${src}`;
     } else {
       cost = ' · cost unknown';
     }
@@ -655,7 +663,8 @@ function formatUsageLine(response: {
   }
   if (typeof response.contextTokens === 'number') parts.push(`context: ${k(response.contextTokens)}`);
   if (response.tokenUsage) {
-    const total = response.tokenUsage.totalCostUsd ? ` / $${response.tokenUsage.totalCostUsd.toFixed(3)}` : '';
+    const spent = formatCosts(response.tokenUsage.totalCostUsd || undefined, response.tokenUsage.totalCostInr);
+    const total = spent ? ` / ${spent}` : '';
     parts.push(`session: ${k(response.tokenUsage.totalTokens)}${total}`);
   }
   return `[${parts.join(' · ')}]`;
