@@ -6,24 +6,17 @@
 
 import { Command } from 'commander';
 import chalk from 'chalk';
+import inquirer from 'inquirer';
 import { configManager, ConfigManager } from '../../core/config.js';
-import { createModelClient } from '../../models/model-client.js';
-import { modelClientConfigFromStored } from '../../models/client-config.js';
-import { ModelOrchestrator } from '../../models/orchestrator.js';
-import { MCPServerManager } from '../../mcp/server-manager.js';
-import { WorkspaceManager } from '../../core/workspace.js';
-import { ConversationManager } from '../../core/conversation-manager.js';
-import { DualAgent } from '../../core/dual-agent.js';
 import { runSetupWizard, updateConfiguration } from './setup-wizard.js';
-import { startREPL } from './repl.js';
+import { startREPL, showPlan, approvedPlanMessage, printHarnessResult } from './repl.js';
+import { addSessionOptions, createSession, resumeCommand, CliUsageError, type SessionOptions } from './session.js';
 import type { IAgent } from '../../core/agent-interface.js';
-import { logger, LogLevel } from '../../utils/logger.js';
+import { logger } from '../../utils/logger.js';
 import { orchestrationLogger } from '../../utils/orchestration-logger.js';
 import { readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
-import { createLocalProvider } from '../../storage/index.js';
-import { getDefaultFilesystemAllowedPath } from '../../utils/platform.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -41,48 +34,6 @@ if (ConfigManager.lastMigrationMessage) {
   console.log(chalk.yellow(`\n⚠  ${ConfigManager.lastMigrationMessage}\n`));
 }
 
-/** MCP server names code mode exposes: `codeMode: true` in config plus `--mcp a,b`. */
-function resolveCodeModeMcpNames(mcpServers: Record<string, any>, mcpOption?: string): string[] {
-  const cli = mcpOption ? mcpOption.split(',').map((n) => n.trim()).filter(Boolean) : [];
-  const fromConfig = Object.entries(mcpServers)
-    .filter(([, cfg]) => cfg?.codeMode === true)
-    .map(([name]) => name);
-  return [...new Set([...fromConfig, ...cli])];
-}
-
-/** Start the MCP servers needed for the selected mode (all of them in chat mode). */
-async function startMcpServersForMode(
-  mcpServers: Record<string, any>,
-  useCodeMode: boolean,
-  mcpOption?: string,
-): Promise<MCPServerManager> {
-  const mcpManager = new MCPServerManager();
-  const wanted = useCodeMode
-    ? Object.fromEntries(
-        Object.entries(mcpServers).filter(([name]) => resolveCodeModeMcpNames(mcpServers, mcpOption).includes(name)),
-      )
-    : mcpServers;
-  await mcpManager.initialize(wanted);
-  return mcpManager;
-}
-
-/** Add an active persona's MCP servers concurrently (they're independent processes). */
-async function addPersonaMcpServers(mcpManager: MCPServerManager, servers: Record<string, unknown>): Promise<void> {
-  const entries = Object.entries(servers);
-  if (entries.length === 0) return;
-  logger.info(`Adding ${entries.length} MCP servers from active persona`);
-  await Promise.allSettled(
-    entries.map(async ([name, config]) => {
-      try {
-        await mcpManager.addServer(name, config as any);
-        logger.success(`Added persona MCP server: ${name}`);
-      } catch (error) {
-        logger.warn(`Failed to add persona MCP server '${name}': ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }),
-  );
-}
-
 /** Print an OpenRouter routing block (used by `jiva config --show`). */
 function printOpenRouterRouting(or: import('../../models/openrouter.js').OpenRouterConfig | undefined): void {
   if (!or) return;
@@ -96,6 +47,63 @@ function printOpenRouterRouting(or: import('../../models/openrouter.js').OpenRou
   if (or.ignore?.length) console.log(chalk.gray('  Ignore:'), or.ignore.join(', '));
   if (or.sort) console.log(chalk.gray('  Sort:'), or.sort);
   if (or.modelFallbacks?.length) console.log(chalk.gray('  Model fallbacks:'), or.modelFallbacks.join(', '));
+}
+
+/** Shut a chat/run session down and say where its log went. */
+async function endSession(agent: IAgent, harness?: { cleanup(): Promise<void> }): Promise<void> {
+  if (harness) {
+    await harness.cleanup();
+  } else {
+    await agent.cleanup();
+  }
+  orchestrationLogger.close();
+  const logPath = orchestrationLogger.getLogFilePath();
+  if (logPath) {
+    logger.info(`\nOrchestration log saved to: ${logPath}`);
+  }
+}
+
+/** Report a failed chat/run session and exit 1. A usage error gets one line, not a stack trace. */
+function failSession(label: string, error: unknown): never {
+  if (error instanceof CliUsageError) {
+    console.log(chalk.red(`✗ ${error.message}\n`));
+  } else {
+    logger.error(label, error);
+  }
+  orchestrationLogger.close();
+  process.exit(1);
+}
+
+/**
+ * `jiva run --plan`: show the plan, and return the message that carries it out
+ * once approved, or null when it isn't. Approving needs a terminal, so without
+ * one the plan is only shown.
+ */
+async function planForRun(agent: IAgent, prompt: string): Promise<string | null> {
+  const planner = agent as IAgent & { plan?: (request: string) => Promise<string> };
+  if (typeof planner.plan !== 'function') return prompt;
+
+  logger.info('Exploring codebase and generating plan...');
+  const planText = await planner.plan(prompt);
+  showPlan(planText);
+
+  if (!process.stdin.isTTY) {
+    console.log(chalk.yellow('Not carrying out the plan: approving it needs a terminal. Run again without --plan to carry out the request.\n'));
+    return null;
+  }
+  const { approved } = await inquirer.prompt([{
+    type: 'confirm',
+    name: 'approved',
+    message: chalk.bold('Implement this plan?'),
+    default: true,
+    prefix: '',
+  }]);
+  if (!approved) {
+    console.log(chalk.gray('\nCancelled.\n'));
+    return null;
+  }
+  console.log('');
+  return approvedPlanMessage(prompt, planText);
 }
 
 const program = new Command();
@@ -193,319 +201,38 @@ program
     }
   });
 
-program
-  .command('chat')
-  .option('--condensing-threshold <number>', 'Condensing threshold for agent', parseInt)
-  .description('Start interactive chat with Jiva')
-  .option('-c, --config <path>', 'Path to configuration JSON file')
-  .option('-w, --workspace <path>', 'Workspace directory', process.cwd())
-  .option('-d, --directive <path>', 'Path to jiva-directive.md file')
-  .option('--debug', 'Enable debug mode')
-  .option('-t, --temperature <value>', 'Model temperature (0-1)', parseFloat)
-  .option('--max-iterations <number>', 'Maximum agent iterations', parseInt)
-  .option('--code', 'Enable code mode (single-loop agent + LSP integration)')
-  .option('--no-lsp', 'Disable LSP in code mode')
-  .option('--mcp <names>', 'Comma-separated MCP server names to include in code mode (e.g. --mcp browser,postgres). Servers with codeMode:true in config are included automatically.')
-  .option('--plan', 'Generate an implementation plan for approval before executing (code mode only)')
-  .option(
-    '--harness <type>',
-    'Run in harness mode. "evaluator" pairs a supervisor agent that validates task completion and nudges the main agent when gaps are found.',
-  )
-  .option('--max-tool-calls <number>', 'Maximum tool calls per subtask', parseInt)
-  .action(async (options) => {
-    try {
-      // Load configuration from file if provided
-      let configSource = 'default (~/.config/jiva/config.json)';
-      let modelConfig: any;
-      let mcpServers: any;
-      
-      if (options.config) {
-        configSource = options.config;
-        console.log(chalk.gray(`Loading configuration from: ${configSource}\n`));
-        const configFile = await import('fs/promises').then(fs => fs.readFile(options.config, 'utf-8'));
-        const config = JSON.parse(configFile);
-        modelConfig = config.models;
-        mcpServers = config.mcpServers || {};
-      } else {
-        // Use default ConfigManager
-        if (!configManager.isConfigured()) {
-          console.log(chalk.yellow('Jiva is not configured. Running setup wizard...\n'));
-          await runSetupWizard();
-        }
-        configManager.validateConfig();
-        modelConfig = {
-          reasoning: configManager.getReasoningModel(),
-          multimodal: configManager.getMultimodalModel(),
-          toolCalling: configManager.getToolCallingModel(),
-        };
-        mcpServers = configManager.getMCPServers();
+// `chat` and `run` take the same options (session.ts), and build their agent the same way.
+addSessionOptions(
+  program
+    .command('chat')
+    .description('Start interactive chat with Jiva'),
+).action(async (options: SessionOptions) => {
+  try {
+    const { agent, harness, planMode, personaManager } = await createSession(options, { interactive: true });
+
+    // The last thing printed, however the session ends: after cleanup, or by the
+    // REPL when Ctrl+C has to cut a slow cleanup short.
+    let hintShown = false;
+    const showResumeHint = () => {
+      if (hintShown) return;
+      hintShown = true;
+      const command = resumeCommand(agent, options);
+      if (command) {
+        console.log(chalk.gray('\nTo resume this conversation, run: ') + chalk.cyan(command) + '\n');
       }
+    };
 
-      // Set debug mode if requested
-      if (options.debug) {
-        logger.setLogLevel(LogLevel.DEBUG);
-      } else if (configManager.isDebug()) {
-        logger.setLogLevel(LogLevel.DEBUG);
-      }
+    await startREPL({ agent, planMode, harness, personaManager, onForcedExit: showResumeHint });
+    await endSession(agent, harness);
+    showResumeHint();
 
-      // Create models from loaded config
-      if (!modelConfig?.reasoning) {
-        throw new Error('Reasoning model configuration is required');
-      }
-      const reasoningModelConfig = modelConfig.reasoning;
-      const reasoningModel = createModelClient(
-        modelClientConfigFromStored(reasoningModelConfig, 'reasoning'),
-      );
-
-      let multimodalModel;
-      const multimodalModelConfig = modelConfig.multimodal;
-      if (multimodalModelConfig) {
-        // reasoning_effort not applicable for multimodal models
-        multimodalModel = createModelClient(
-          modelClientConfigFromStored(multimodalModelConfig, 'multimodal'),
-        );
-      }
-
-      // Tool-calling LLM: optional fallback for when the reasoning model generates
-      // invalid JSON tool-call arguments (400 "Failed to parse tool call arguments as JSON")
-      let toolCallingModel;
-      const toolCallingModelConfig = modelConfig.toolCalling;
-      if (toolCallingModelConfig) {
-        toolCallingModel = createModelClient(
-          modelClientConfigFromStored(toolCallingModelConfig, 'tool-calling', {
-            defaultReasoningEffort: 'medium',
-            reasoningEffortStrategy: undefined,
-          }),
-        );
-      }
-
-      // Test model connectivity before proceeding
-      console.log(chalk.gray('Testing model connectivity...\n'));
-
-      // All configured models are pinged concurrently; results are reported in order.
-      const [reasoningTest, multimodalTest, toolCallingTest] = await Promise.all([
-        reasoningModel.testConnectivity(),
-        multimodalModel?.testConnectivity(),
-        toolCallingModel?.testConnectivity(),
-      ]);
-      if (!reasoningTest.success) {
-        console.log(chalk.red('✗ Reasoning model connection failed'));
-        console.log(chalk.gray(`  Endpoint: ${reasoningModelConfig.endpoint}`));
-        console.log(chalk.gray(`  Model: ${reasoningModelConfig.defaultModel}`));
-        console.log(chalk.red(`  Error: ${reasoningTest.error}\n`));
-        console.log(chalk.yellow('Please check your configuration with:'), chalk.cyan('jiva config\n'));
-        process.exit(1);
-      }
-      console.log(chalk.green(`✓ Reasoning model connected (${reasoningTest.latency}ms)`));
-
-      if (multimodalModel && multimodalTest) {
-        if (!multimodalTest.success) {
-          console.log(chalk.yellow('⚠ Multimodal model connection failed (continuing without vision support)'));
-          console.log(chalk.gray(`  Error: ${multimodalTest.error}`));
-          multimodalModel = undefined; // Disable multimodal
-        } else {
-          console.log(chalk.green(`✓ Multimodal model connected (${multimodalTest.latency}ms)`));
-        }
-      }
-
-      if (toolCallingModel && toolCallingTest) {
-        if (!toolCallingTest.success) {
-          console.log(chalk.yellow('⚠ Tool-calling model connection failed (continuing without dedicated tool-call model)'));
-          console.log(chalk.gray(`  Error: ${toolCallingTest.error}`));
-          toolCallingModel = undefined;
-        } else {
-          console.log(chalk.green(`✓ Tool-calling model connected (${toolCallingTest.latency}ms) — primary for tool calls`));
-        }
-      }
-
-      console.log(''); // Empty line for spacing
-
-      // Create orchestrator
-      const orchestrator = new ModelOrchestrator({
-        reasoningModel,
-        multimodalModel,
-        toolCallingModel,
-      });
-
-      // Determine workspace directory first
-      const workspaceDir = options.workspace || process.cwd();
-
-      // Ensure base filesystem MCP server is always available
-      // The workspace is the default working area, but Jiva can access any files
-      // subject to OS permissions
-      // Note: The filesystem MCP server rejects "/" as a security measure
-      // Use /Users on macOS, /home on Linux, C:\Users on Windows
-      const defaultAllowedPath = getDefaultFilesystemAllowedPath();
-      const allowedPaths = [...new Set([defaultAllowedPath, workspaceDir].filter(Boolean))];
-      
-      if (!mcpServers['filesystem']) {
-        // Add default filesystem server if not configured
-        mcpServers['filesystem'] = {
-          command: 'npx',
-          args: ['-y', '@modelcontextprotocol/server-filesystem', ...allowedPaths],
-          enabled: true,
-        };
-        logger.info(`Adding default filesystem MCP server (${allowedPaths.join(', ')})`);
-      } else {
-        // Update existing filesystem server args
-        mcpServers['filesystem'].args = [
-          '-y',
-          '@modelcontextprotocol/server-filesystem',
-          ...allowedPaths
-        ];
-        logger.debug(`Filesystem server args set to: ${JSON.stringify(mcpServers['filesystem'].args)}`);
-        logger.debug(`Allowed paths: "${allowedPaths.join('", "')}"`);
-      }
-
-      // Ensure shell MCP server is always available
-      if (!mcpServers['mcp-shell-server']) {
-        mcpServers['mcp-shell-server'] = {
-          command: 'npx',
-          args: ['-y', '@mkusaka/mcp-shell-server'],
-          enabled: true,
-        };
-        logger.info('Adding default mcp-shell-server MCP server');
-      }
-      // Decide the mode BEFORE starting MCP servers: code mode only needs the
-      // servers it actually exposes (codeMode:true in config, or --mcp), so it
-      // doesn't pay for `npx` startups of servers it never uses.
-      const codeModeConfig = configManager.getCodeMode();
-      const useCodeMode = options.code || (codeModeConfig?.enabled ?? false);
-      const mcpManager = await startMcpServersForMode(mcpServers, useCodeMode, options.mcp);
-
-      // Initialize workspace
-      const workspace = new WorkspaceManager({
-        workspaceDir,
-        directivePath: options.directive,
-      });
-      await workspace.initialize();
-
-      // Initialize conversation manager with local storage provider
-      const storageProvider = await createLocalProvider();
-      const conversationManager = new ConversationManager(storageProvider);
-
-      // Initialize persona manager
-      const { PersonaManager } = await import('../../personas/persona-manager.js');
-      const personaManager = new PersonaManager();
-      await personaManager.initialize();
-
-      // Merge persona MCP servers (chat mode only — code mode doesn't expose them)
-      if (!useCodeMode) {
-        await addPersonaMcpServers(mcpManager, personaManager.getPersonaMCPServers());
-      }
-
-
-      let agent: IAgent;
-
-      if (useCodeMode) {
-        const { CodeAgent } = await import('../../code/agent.js');
-        const lspEnabled = options.lsp !== false && (codeModeConfig?.lsp?.enabled ?? true);
-        const maxIter = options.maxIterations || codeModeConfig?.maxIterations || 50;
-
-        // Resolve which MCP servers to expose in code mode:
-        // 1. Servers with codeMode:true in config (persistent opt-in)
-        // 2. Names passed via --mcp flag (per-invocation override)
-        const cliMcpNames: string[] = options.mcp
-          ? options.mcp.split(',').map((n: string) => n.trim()).filter(Boolean)
-          : [];
-        const configMcpNames = Object.entries(mcpServers as Record<string, any>)
-          .filter(([, cfg]) => cfg.codeMode === true)
-          .map(([name]) => name);
-        const codeMcpServerNames = [...new Set([...configMcpNames, ...cliMcpNames])];
-
-        if (codeMcpServerNames.length > 0) {
-          logger.info(`Code mode MCP servers: ${codeMcpServerNames.join(', ')}`);
-        }
-
-        const codeAgent = new CodeAgent({
-          orchestrator,
-          workspace,
-          conversationManager,
-          personaManager,
-          maxIterations: maxIter,
-          lspEnabled,
-          mcpManager: codeMcpServerNames.length > 0 ? mcpManager : undefined,
-          mcpServerNames: codeMcpServerNames,
-          harness: options.harness === 'evaluator' ? 'evaluator' : undefined,
-          compactionThreshold: codeModeConfig?.compactionThreshold ?? configManager.getCompaction()?.threshold,
-          toolExecution: configManager.getToolExecution(),
-        });
-
-        const mcpNote = codeMcpServerNames.length > 0 ? ` | MCP: ${codeMcpServerNames.join(', ')}` : '';
-        console.log(chalk.cyan(`\n${CodeAgent.indicator} Code mode active (LSP: ${lspEnabled ? 'on' : 'off'}${mcpNote})\n`));
-        agent = codeAgent;
-      } else {
-        // Create agent (dual-agent architecture)
-        agent = new DualAgent({
-          orchestrator,
-          mcpManager,
-          workspace,
-          conversationManager,
-          personaManager,
-          maxSubtasks: 20, // Manager's subtask limit (separate from Worker iterations)
-          maxIterations: options.maxIterations || 20, // Worker's iteration limit per subtask
-          autoSave: true,
-          condensingThreshold: options.condensingThreshold ?? 30,
-          compactionThreshold: configManager.getCompaction()?.threshold,
-          maxMessagesBeforeCondense: configManager.getCompaction()?.maxMessages,
-          toolExecution: configManager.getToolExecution(),
-        });
-      }
-
-      // Start REPL (optionally wrapped in evaluator harness)
-      const planMode = useCodeMode && !!options.plan;
-      if (planMode) {
-        console.log(chalk.cyan('Plan mode active: implementation plans will be shown for approval before execution.\n'));
-      }
-
-      let harness: import('../../evaluator/index.js').EvaluatorHarness | undefined;
-      if (options.harness === 'evaluator') {
-        const { createEvaluatorHarness } = await import('../../evaluator/index.js');
-        const evalOrchestratorCfg = {
-          endpoint: modelConfig.reasoning.endpoint,
-          apiKey: modelConfig.reasoning.apiKey,
-          model: modelConfig.reasoning.defaultModel,
-          useHarmonyFormat: modelConfig.reasoning.useHarmonyFormat,
-          openrouter: modelConfig.reasoning.openrouter,
-          headers: modelConfig.reasoning.headers,
-          ...(modelConfig.toolCalling && {
-            toolCallingEndpoint: modelConfig.toolCalling.endpoint,
-            toolCallingApiKey: modelConfig.toolCalling.apiKey,
-            toolCallingModel: modelConfig.toolCalling.defaultModel,
-            toolCallingOpenRouter: modelConfig.toolCalling.openrouter,
-            toolCallingHeaders: modelConfig.toolCalling.headers,
-          }),
-          toolExecution: configManager.getToolExecution(),
-        };
-        harness = await createEvaluatorHarness(agent, mcpServers, evalOrchestratorCfg);
-        console.log(chalk.magenta('⚡ Evaluator harness active — a supervisor agent will validate task completion after each response.\n'));
-      }
-
-      await startREPL({ agent, planMode, harness, personaManager });
-
-      // Cleanup
-      if (harness) {
-        await harness.cleanup();
-      } else {
-        await agent.cleanup();
-      }
-      orchestrationLogger.close();
-
-      // Show log location
-      const logPath = orchestrationLogger.getLogFilePath();
-      if (logPath) {
-        logger.info(`\nOrchestration log saved to: ${logPath}`);
-      }
-
-      // LSP child-process streams keep the event loop alive after cleanup,
-      // so we must exit explicitly rather than letting it drain naturally.
-      process.exit(0);
-    } catch (error) {
-      logger.error('Chat session failed', error);
-      orchestrationLogger.close();
-      process.exit(1);
-    }
-  });
+    // LSP child-process streams keep the event loop alive after cleanup,
+    // so we must exit explicitly rather than letting it drain naturally.
+    process.exit(0);
+  } catch (error) {
+    failSession('Chat session failed', error);
+  }
+});
 
 // Persona management commands
 const persona = program
@@ -701,290 +428,53 @@ persona
     }
   });
 
-program
-  .command('run')
-  .option('--condensing-threshold <number>', 'Condensing threshold for agent', parseInt)
-  .description('Run Jiva with a single prompt')
-  .argument('<prompt>', 'Prompt to execute')
-  .option('-c, --config <path>', 'Path to configuration JSON file')
-  .option('-w, --workspace <path>', 'Workspace directory', process.cwd())
-  .option('-d, --directive <path>', 'Path to jiva-directive.md file')
-  .option('--debug', 'Enable debug mode')
-  .option('-t, --temperature <value>', 'Model temperature (0-1)', parseFloat)
-  .option('--max-iterations <number>', 'Maximum agent iterations', parseInt)
-  .option('--code', 'Enable code mode (single-loop agent + LSP integration)')
-  .option('--no-lsp', 'Disable LSP in code mode')
-  .option('--mcp <names>', 'Comma-separated MCP server names to include in code mode (e.g. --mcp browser,postgres). Servers with codeMode:true in config are included automatically.')
-  .option('--plan', 'Generate an implementation plan for approval before executing (code mode only)')
-  .option('--max-tool-calls <number>', 'Maximum tool calls per subtask', parseInt)
-  .action(async (prompt, options) => {
-    try {
-      // Load configuration from file if provided
-      let modelConfig: any;
-      let mcpServers: any;
-      
-      if (options.config) {
-        console.log(chalk.gray(`Loading configuration from: ${options.config}\n`));
-        const configFile = await import('fs/promises').then(fs => fs.readFile(options.config, 'utf-8'));
-        const config = JSON.parse(configFile);
-        modelConfig = config.models;
-        mcpServers = config.mcpServers || {};
-      } else {
-        // Use default ConfigManager
-        if (!configManager.isConfigured()) {
-          console.log(chalk.red('✗ Jiva is not configured. Please run: jiva setup\n'));
-          process.exit(1);
-        }
-        configManager.validateConfig();
-        modelConfig = {
-          reasoning: configManager.getReasoningModel(),
-          multimodal: configManager.getMultimodalModel(),
-          toolCalling: configManager.getToolCallingModel(),
-        };
-        mcpServers = configManager.getMCPServers();
-      }
+addSessionOptions(
+  program
+    .command('run')
+    .description('Run Jiva with a single prompt')
+    .argument('<prompt>', 'Prompt to execute'),
+).action(async (prompt: string, options: SessionOptions) => {
+  try {
+    const { agent, harness, planMode } = await createSession(options, { interactive: false });
 
-      // Set debug mode if requested
-      if (options.debug) {
-        logger.setLogLevel(LogLevel.DEBUG);
-      } else if (configManager.isDebug()) {
-        logger.setLogLevel(LogLevel.DEBUG);
-      }
+    let message: string | null = prompt;
+    if (planMode) {
+      message = await planForRun(agent, prompt);
+    }
 
-      // Create models from loaded config
-      if (!modelConfig?.reasoning) {
-        throw new Error('Reasoning model configuration is required');
-      }
-      const reasoningModelConfig = modelConfig.reasoning;
-      const reasoningModel = createModelClient(
-        modelClientConfigFromStored(reasoningModelConfig, 'reasoning'),
-      );
-
-      let multimodalModel;
-      const multimodalModelConfig = configManager.getMultimodalModel();
-      if (multimodalModelConfig) {
-        multimodalModel = createModelClient(
-          modelClientConfigFromStored(multimodalModelConfig, 'multimodal'),
-        );
-      }
-
-      // Tool-calling LLM: optional fallback for when the reasoning model generates
-      // invalid JSON tool-call arguments (400 "Failed to parse tool call arguments as JSON")
-      let toolCallingModel;
-      const toolCallingModelCfg = configManager.getToolCallingModel();
-      if (toolCallingModelCfg) {
-        toolCallingModel = createModelClient(
-          modelClientConfigFromStored(toolCallingModelCfg, 'tool-calling', {
-            defaultReasoningEffort: 'medium',
-            reasoningEffortStrategy: undefined,
-          }),
-        );
-      }
-
-      // Test model connectivity before proceeding
-      console.log(chalk.gray('Testing model connectivity...\n'));
-
-      // All configured models are pinged concurrently; results are reported in order.
-      const [reasoningTest, multimodalTest, toolCallingTest] = await Promise.all([
-        reasoningModel.testConnectivity(),
-        multimodalModel?.testConnectivity(),
-        toolCallingModel?.testConnectivity(),
-      ]);
-      if (!reasoningTest.success) {
-        console.log(chalk.red('✗ Reasoning model connection failed'));
-        console.log(chalk.gray(`  Endpoint: ${reasoningModelConfig.endpoint}`));
-        console.log(chalk.gray(`  Model: ${reasoningModelConfig.defaultModel}`));
-        console.log(chalk.red(`  Error: ${reasoningTest.error}\n`));
-        console.log(chalk.yellow('Please check your configuration with:'), chalk.cyan('jiva config\n'));
-        process.exit(1);
-      }
-      console.log(chalk.green(`✓ Reasoning model connected (${reasoningTest.latency}ms)`));
-
-      if (multimodalModel && multimodalTest) {
-        if (!multimodalTest.success) {
-          console.log(chalk.yellow('⚠ Multimodal model connection failed (continuing without vision support)'));
-          console.log(chalk.gray(`  Error: ${multimodalTest.error}`));
-          multimodalModel = undefined; // Disable multimodal
-        } else {
-          console.log(chalk.green(`✓ Multimodal model connected (${multimodalTest.latency}ms)`));
-        }
-      }
-
-      if (toolCallingModel && toolCallingTest) {
-        if (!toolCallingTest.success) {
-          console.log(chalk.yellow('⚠ Tool-calling model connection failed (continuing without dedicated tool-call model)'));
-          console.log(chalk.gray(`  Error: ${toolCallingTest.error}`));
-          toolCallingModel = undefined;
-        } else {
-          console.log(chalk.green(`✓ Tool-calling model connected (${toolCallingTest.latency}ms) — primary for tool calls`));
-        }
-      }
-
-      console.log(''); // Empty line for spacing
-
-      // Create orchestrator
-      const orchestrator = new ModelOrchestrator({
-        reasoningModel,
-        multimodalModel,
-        toolCallingModel,
-      });
-
-      // Determine workspace directory first
-      const workspaceDir = options.workspace || process.cwd();
-
-      // Ensure base filesystem MCP server is always available
-      // The workspace is the default working area, but Jiva can access any files
-      // subject to OS permissions
-      // Note: The filesystem MCP server rejects "/" as a security measure
-      // Use /Users on macOS, /home on Linux, C:\Users on Windows
-      const defaultAllowedPath = getDefaultFilesystemAllowedPath();
-      const allowedPaths = [...new Set([defaultAllowedPath, workspaceDir].filter(Boolean))];
-      
-      if (!mcpServers['filesystem']) {
-        // Add default filesystem server if not configured
-        mcpServers['filesystem'] = {
-          command: 'npx',
-          args: ['-y', '@modelcontextprotocol/server-filesystem', ...allowedPaths],
-          enabled: true,
-        };
-        logger.info(`Adding default filesystem MCP server (${allowedPaths.join(', ')})`);
-      } else {
-        // Update existing filesystem server args
-        mcpServers['filesystem'].args = [
-          '-y',
-          '@modelcontextprotocol/server-filesystem',
-          ...allowedPaths
-        ];
-        logger.debug(`Filesystem server args set to: ${JSON.stringify(mcpServers['filesystem'].args)}`);
-        logger.debug(`Allowed paths: "${allowedPaths.join('", "')}"`);
-      }
-
-      // Ensure shell MCP server is always available
-      if (!mcpServers['mcp-shell-server']) {
-        mcpServers['mcp-shell-server'] = {
-          command: 'npx',
-          args: ['-y', '@mkusaka/mcp-shell-server'],
-          enabled: true,
-        };
-        logger.info('Adding default mcp-shell-server MCP server');
-      }
-      // Decide the mode BEFORE starting MCP servers: code mode only needs the
-      // servers it actually exposes (codeMode:true in config, or --mcp), so it
-      // doesn't pay for `npx` startups of servers it never uses.
-      const codeModeConfigRun = configManager.getCodeMode();
-      const useCodeModeRun = options.code || (codeModeConfigRun?.enabled ?? false);
-      const mcpManager = await startMcpServersForMode(mcpServers, useCodeModeRun, options.mcp);
-
-      // Initialize workspace
-      const workspace = new WorkspaceManager({
-        workspaceDir,
-        directivePath: options.directive,
-      });
-      await workspace.initialize();
-
-      // Initialize conversation manager with local storage provider
-      const storageProvider = await createLocalProvider();
-      const conversationManager = new ConversationManager(storageProvider);
-
-      // Initialize persona manager
-      const { PersonaManager } = await import('../../personas/persona-manager.js');
-      const personaManager = new PersonaManager();
-      await personaManager.initialize();
-
-      // Merge persona MCP servers (chat mode only — code mode doesn't expose them)
-      if (!useCodeModeRun) {
-        await addPersonaMcpServers(mcpManager, personaManager.getPersonaMCPServers());
-      }
-
-
-      let agent: IAgent;
-
-      if (useCodeModeRun) {
-        const { CodeAgent } = await import('../../code/agent.js');
-        const lspEnabledRun = options.lsp !== false && (codeModeConfigRun?.lsp?.enabled ?? true);
-        const maxIterRun = options.maxIterations || codeModeConfigRun?.maxIterations || 50;
-
-        const cliMcpNamesRun: string[] = options.mcp
-          ? options.mcp.split(',').map((n: string) => n.trim()).filter(Boolean)
-          : [];
-        const configMcpNamesRun = Object.entries(mcpServers as Record<string, any>)
-          .filter(([, cfg]) => cfg.codeMode === true)
-          .map(([name]) => name);
-        const codeMcpServerNamesRun = [...new Set([...configMcpNamesRun, ...cliMcpNamesRun])];
-
-        agent = new CodeAgent({
-          orchestrator,
-          workspace,
-          conversationManager,
-          personaManager,
-          maxIterations: maxIterRun,
-          lspEnabled: lspEnabledRun,
-          mcpManager: codeMcpServerNamesRun.length > 0 ? mcpManager : undefined,
-          mcpServerNames: codeMcpServerNamesRun,
-          compactionThreshold: codeModeConfigRun?.compactionThreshold ?? configManager.getCompaction()?.threshold,
-          toolExecution: configManager.getToolExecution(),
-        });
-
-        const mcpNoteRun = codeMcpServerNamesRun.length > 0 ? ` | MCP: ${codeMcpServerNamesRun.join(', ')}` : '';
-        console.log(chalk.cyan(`\n[CODE MODE] Code mode active (LSP: ${lspEnabledRun ? 'on' : 'off'}${mcpNoteRun})\n`));
-      } else {
-        // Create agent (dual-agent architecture)
-        agent = new DualAgent({
-          orchestrator,
-          mcpManager,
-          workspace,
-          conversationManager,
-          personaManager,
-          maxSubtasks: 20, // Manager's subtask limit (separate from Worker iterations)
-          maxIterations: options.maxIterations || 20, // Worker's iteration limit per subtask
-          maxToolCalls: options.maxToolCalls || 30, // Maximum tool calls per subtask
-          autoSave: true,
-          condensingThreshold: options.condensingThreshold ?? 30,
-          compactionThreshold: configManager.getCompaction()?.threshold,
-          maxMessagesBeforeCondense: configManager.getCompaction()?.maxMessages,
-          toolExecution: configManager.getToolExecution(),
-        });
-      }
-
-      // Execute prompt
+    if (message !== null && harness) {
+      logger.info('Executing prompt (evaluator harness)...');
+      printHarnessResult(await harness.run(message));
+    } else if (message !== null) {
       logger.info('Executing prompt...');
-      const response = await agent.chat(prompt);
+      const response = await agent.chat(message);
 
-      // Import and use markdown formatter
       const { formatForCLI } = await import('../../utils/markdown.js');
-      const formattedContent = formatForCLI(response.content);
-
-      console.log('\n' + formattedContent + '\n');
+      console.log('\n' + formatForCLI(response.content) + '\n');
 
       if (response.toolsUsed.length > 0) {
         logger.info(`Tools used: ${response.toolsUsed.join(', ')}`);
       }
-
       logger.info(`Completed in ${response.iterations} iteration(s)`);
-
       if (response.tokenUsage) {
         logger.info(`Token usage: prompt=${response.tokenUsage.promptTokens} completion=${response.tokenUsage.completionTokens} total=${response.tokenUsage.totalTokens}`);
       }
-
-      // Cleanup
-      await agent.cleanup();
-      orchestrationLogger.close();
-
-      // Show log location
-      const logPath = orchestrationLogger.getLogFilePath();
-      if (logPath) {
-        logger.info(`\nOrchestration log saved to: ${logPath}`);
-      }
-
-      // Explicit exit: CodeAgent keeps LSP child-process streams alive which
-      // prevent the event loop from draining naturally after cleanup.
-      process.exit(0);
-    } catch (error) {
-      logger.error('Execution failed', error);
-      orchestrationLogger.close();
-      process.exit(1);
     }
-  });
+
+    await endSession(agent, harness);
+
+    const next = resumeCommand(agent, options, 'run');
+    if (next) {
+      console.log(chalk.gray('\nTo continue this conversation, run: ') + chalk.cyan(next) + '\n');
+    }
+
+    // Explicit exit: CodeAgent keeps LSP child-process streams alive which
+    // prevent the event loop from draining naturally after cleanup.
+    process.exit(0);
+  } catch (error) {
+    failSession('Execution failed', error);
+  }
+});
 
 // Benchmark command — measure code-mode capability of the configured model
 program
