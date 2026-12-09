@@ -18,7 +18,7 @@ Jiva could ONLY access files inside ~/dev/Jiva
 ```
 Default workspace: ~/dev/Jiva
 Jiva can access files in all user directories (subject to OS permissions)
-Access: /Users/* on macOS/Linux, C:\Users\* on Windows
+Access: /Users/* on macOS, /home/* on Linux, C:\Users\* on Windows
 ```
 
 ## How It Works
@@ -187,13 +187,15 @@ Even with full filesystem access, the workspace is important for:
 Your old config may have a restricted filesystem path. Run the fix script to update:
 
 ```bash
-# Update your config to use /Users instead of old path
+# Update your config to use the default user directory for your platform
+# (/Users on macOS, /home on Linux, C:\Users on Windows)
 npm run fix-filesystem
 
-# Or if you previously had "/" configured, the fix will update it to "/Users"
+# Or if you previously had "/" configured, the fix will update it to
+# the default user directory for your platform
 ```
 
-The fix script updates your stored configuration from "/" or old project paths to "/Users".
+The fix script updates your stored configuration from "/" or old project paths to the default user directory for your platform (`/Users` on macOS, `/home` on Linux, `C:\Users` on Windows).
 
 ## Examples of Full Access Usage
 
