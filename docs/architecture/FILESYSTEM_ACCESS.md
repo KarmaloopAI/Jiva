@@ -44,7 +44,7 @@ This means Jiva can:
 - ✅ Read files in all user home directories
 - ✅ Access Desktop, Documents, Downloads, etc.
 - ✅ Work across multiple projects in user directories
-- ✅ Read files anywhere in /Users (macOS/Linux) or C:\Users (Windows)
+- ✅ Read files anywhere in /Users (macOS), /home (Linux), or C:\Users (Windows)
 - ❌ Cannot access system directories (/System, /Library, /bin, etc.)
 - ❌ Cannot access files you don't have OS permission for
 
