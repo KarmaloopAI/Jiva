@@ -9,7 +9,7 @@ Jiva now ensures that **base MCP servers are always available** to all agents, s
 ### Base MCP Servers
 
 **Filesystem MCP Server** is automatically initialized if not present in config:
-- **Path**: `/Users` (macOS/Linux) or `C:\Users` (Windows)  
+- **Path**: `/Users` (macOS), `/home` (Linux), or `C:\Users` (Windows)  
 - **Package**: `@modelcontextprotocol/server-filesystem`
 - **Purpose**: Provides file read/write/list operations for all agents
 
