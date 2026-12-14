@@ -1,7 +1,7 @@
 {
   "name": "jiva-core",
   "version": "0.3.55",
-  "description": "Versatile autonomous AI agent with three-agent architecture (Manager, Worker, Client) powered by gpt-oss-120b. Adaptive validation, full MCP support, and intelligent quality control.",
+  "description": "Open source autonomous AI agent for your terminal. Plans and executes tasks with a Manager + Worker architecture, full MCP support, native Sarvam-105B and gpt-oss-120b support, and a code mode with LSP integration for software engineering.",
   "main": "dist/index.js",
   "bin": {
     "jiva": "dist/interfaces/cli/index.js"
@@ -41,7 +41,15 @@
     "krutrim",
     "harmony",
     "conversation",
-    "tool-calling"
+    "tool-calling",
+    "sarvam",
+    "sarvam-105b",
+    "ai-agent",
+    "coding-agent",
+    "open-source",
+    "openai-compatible",
+    "typescript",
+    "developer-tools"
   ],
   "author": "Abi Chatterjee <abi@karmaloop.ai>",
   "license": "MIT",
