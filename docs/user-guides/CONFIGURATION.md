@@ -273,7 +273,8 @@ No `multimodal` block is needed: pick a model that reads images. Limits, prices 
 
 ## MCP Servers Configuration
 
-Jiva uses the Model Context Protocol (MCP) for tool integration.
+Jiva uses the Model Context Protocol (MCP) for tool integration. A full guide to servers in both
+execution modes, scheduling and troubleshooting lives in [MCP Servers](MCP_SERVERS.md).
 
 ### Default Servers
 
