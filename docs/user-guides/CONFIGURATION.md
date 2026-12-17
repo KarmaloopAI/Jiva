@@ -181,7 +181,7 @@ Routes to many upstream providers; rank them per model with the `openrouter` blo
 
 ### Sarvam
 
-One endpoint serves Sarvam's own models and the Token Factory open models. Leave the reply budget, rate limit and vision settings out: Jiva fills them in per model.
+One endpoint serves Sarvam's own models and the Token Factory open models. Leave the reply budget, rate limit and vision settings out: Jiva fills them in per model. Full per-model table, pricing and retry behaviour are in the [Sarvam guide](SARVAM.md).
 
 ```json
 {
@@ -273,7 +273,8 @@ No `multimodal` block is needed: pick a model that reads images. Limits, prices 
 
 ## MCP Servers Configuration
 
-Jiva uses the Model Context Protocol (MCP) for tool integration.
+Jiva uses the Model Context Protocol (MCP) for tool integration. A full guide to servers in both
+execution modes, scheduling and troubleshooting lives in [MCP Servers](MCP_SERVERS.md).
 
 ### Default Servers
 
