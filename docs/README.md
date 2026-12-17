@@ -12,6 +12,7 @@
 | Understand the two execution modes | [User Guides → Execution Modes](user-guides/EXECUTION_MODES.md) |
 | Configure your model provider | [User Guides → Configuration](user-guides/CONFIGURATION.md) |
 | Use OpenRouter with ranked providers | [User Guides → OpenRouter](user-guides/OPENROUTER.md) |
+| Run Jiva on Sarvam models (sarvam-105b, GLM, DeepSeek, Kimi) | [User Guides → Sarvam](user-guides/SARVAM.md) |
 | Connect MCP servers (browser, GitHub, databases, anything MCP) | [User Guides → MCP Servers](user-guides/MCP_SERVERS.md) |
 | Try the benchmark suite | [User Guides → Benchmarking](user-guides/BENCHMARK.md) |
 | Learn REPL commands and skills | [User Guides → Skills & Personas](user-guides/SKILLS.md) |
@@ -47,6 +48,7 @@
 - [Architecture Overview](reference/ARCHITECTURE.md) — Manager/Worker pipeline, CodeAgent loop, LSP integration
 - [Code Mode Architecture](reference/CODE_MODE.md) — Single-loop engine, multi-strategy edit, file locking, doom-loop detection
 - [Configuration Guide](user-guides/CONFIGURATION.md) — Full `config.json` schema, provider examples, environment variables
+- [Sarvam Guide](user-guides/SARVAM.md) — sarvam-105b and Token Factory models, per-model limits and rupee pricing
 - [Benchmark Suite](user-guides/BENCHMARK.md) — `taskstore` (baseline) and `microcrm` (capability) suites
 - [Skills & Personas](user-guides/SKILLS.md) — `SKILL.md` format, persona bundles, slash commands
 - [Usage, Cost & Compaction](reference/USAGE_AND_COST.md) — Per-turn tokens/cost with truthful cost sources, context size, compaction

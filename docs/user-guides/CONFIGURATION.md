@@ -181,7 +181,7 @@ Routes to many upstream providers; rank them per model with the `openrouter` blo
 
 ### Sarvam
 
-One endpoint serves Sarvam's own models and the Token Factory open models. Leave the reply budget, rate limit and vision settings out: Jiva fills them in per model.
+One endpoint serves Sarvam's own models and the Token Factory open models. Leave the reply budget, rate limit and vision settings out: Jiva fills them in per model. Full per-model table, pricing and retry behaviour are in the [Sarvam guide](SARVAM.md).
 
 ```json
 {

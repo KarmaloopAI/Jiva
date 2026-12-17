@@ -44,7 +44,7 @@ To use another model, change `model`. Leave the limits out: Jiva fills them in p
 | `kimi-k3.1-pro` * | 1M | yes | 32768 | 50 | 200 / 20 / 950 |
 | `kimi-k3`, `mimo-v2.6-flash`, `mimo-v2.6-pro` * | 1M | yes | 32768 | 50 | not published |
 
-\* Provisioned throughput: the API refuses these unless Sarvam has enabled them for your organisation.
+\* Provisioned throughput: the API refuses these unless Sarvam has enabled them for your organization.
 
 - **Reply budget** is the default `max_tokens`. Sarvam has no lower cap than the context window, so raise it with `defaultMaxTokens` if you need longer replies.
 - **Requests per minute** is the pay-as-you-go limit. Higher plans allow more: set `maxRequestsPerMinute`.
