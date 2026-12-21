@@ -11,6 +11,7 @@ import {
   findSavedConversation,
   resumeCommand,
   resumeIdCandidates,
+  withReasoningModel,
 } from './session.js';
 import { LocalStorageProvider } from '../../storage/local-provider.js';
 import type { IAgent } from '../../core/agent-interface.js';
@@ -81,6 +82,20 @@ test('--continue picks the newest conversation saved for the workspace, and expl
   }
 });
 
+test('--model swaps the reasoning model, keeps its endpoint and key, and drops a price meant for the old one', () => {
+  const models = {
+    reasoning: { endpoint: 'https://x/v1', apiKey: 'k', defaultModel: 'old', model: 'old', pricing: { input: 1, output: 2 } },
+    toolCalling: { endpoint: 'https://y/v1', defaultModel: 'tool' },
+  };
+  const swapped = withReasoningModel(models, ' new-model ');
+  assert.deepEqual(swapped.reasoning, { endpoint: 'https://x/v1', apiKey: 'k', defaultModel: 'new-model', model: 'new-model' });
+  assert.equal(swapped.toolCalling, models.toolCalling);
+  assert.equal(models.reasoning.model, 'old', 'the loaded config is not changed');
+  assert.equal(withReasoningModel(models, undefined), models);
+  assert.throws(() => withReasoningModel(models, '  '), CliUsageError);
+  assert.deepEqual(withReasoningModel({}, 'm'), {});
+});
+
 function agentWithConversation(id: string | null): IAgent {
   return { getConversationManager: () => ({ getCurrentConversationId: () => id }) } as unknown as IAgent;
 }
@@ -104,10 +119,10 @@ test('resumeCommand says nothing when no conversation has been saved', () => {
 });
 
 test('chat and run parse the same session options', () => {
-  const argv = ['--resume', ID, '--continue', '-c', 'cfg.json', '-w', '/tmp', '--max-iterations', '7', '--code', '--no-lsp',
+  const argv = ['--resume', ID, '--continue', '--model', 'm1', '-c', 'cfg.json', '-w', '/tmp', '--max-iterations', '7', '--code', '--no-lsp',
     '--mcp', 'browser', '--plan', '--harness', 'evaluator', '--max-tool-calls', '9', '--condensing-threshold', '12', '--debug'];
   const expected = {
-    resume: ID, continue: true, config: 'cfg.json', workspace: '/tmp', maxIterations: 7, code: true, lsp: false,
+    resume: ID, continue: true, model: 'm1', config: 'cfg.json', workspace: '/tmp', maxIterations: 7, code: true, lsp: false,
     mcp: 'browser', plan: true, harness: 'evaluator', maxToolCalls: 9, condensingThreshold: 12, debug: true,
   };
 
