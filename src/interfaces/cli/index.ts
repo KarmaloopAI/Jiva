@@ -112,7 +112,7 @@ program
 
 program
   .name('jiva')
-  .description('Versatile autonomous AI agent powered by gpt-oss-120b')
+  .description('Versatile autonomous AI agent that works with any model')
   .version(packageJson.version);
 
 program
