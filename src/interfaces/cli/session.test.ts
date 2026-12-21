@@ -7,6 +7,7 @@ import { Command } from 'commander';
 import {
   addSessionOptions,
   CliUsageError,
+  findLatestConversation,
   findSavedConversation,
   resumeCommand,
   resumeIdCandidates,
@@ -56,6 +57,30 @@ test('findSavedConversation finds a stored conversation however it is named, and
   }
 });
 
+test('--continue picks the newest conversation saved for the workspace, and explains when there is none', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'jiva-continue-'));
+  try {
+    const storage = new LocalStorageProvider({ basePath: base });
+    await storage.initialize();
+    const save = (id: string, updated: string, workspace?: string) => storage.saveConversation({
+      metadata: { id, title: id, created: updated, updated, messageCount: 1, type: 'chat', workspace },
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    await save('conv-old', '2026-12-01T00:00:00Z', '/work/a');
+    await save('conv-new', '2026-12-03T00:00:00Z', '/work/a/');
+    await save('conv-other', '2026-12-05T00:00:00Z', '/work/b');
+    await save('conv-none', '2026-12-06T00:00:00Z');
+
+    assert.equal((await findLatestConversation(storage, '/work/a')).metadata.id, 'conv-new');
+    assert.equal((await findLatestConversation(storage, '/work/b')).metadata.id, 'conv-other');
+    await assert.rejects(findLatestConversation(storage, '/work/c'), (e: unknown) =>
+      e instanceof CliUsageError && /No saved conversation for .*work.c to continue/.test(e.message),
+    );
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
 function agentWithConversation(id: string | null): IAgent {
   return { getConversationManager: () => ({ getCurrentConversationId: () => id }) } as unknown as IAgent;
 }
@@ -79,10 +104,10 @@ test('resumeCommand says nothing when no conversation has been saved', () => {
 });
 
 test('chat and run parse the same session options', () => {
-  const argv = ['--resume', ID, '-c', 'cfg.json', '-w', '/tmp', '--max-iterations', '7', '--code', '--no-lsp',
+  const argv = ['--resume', ID, '--continue', '-c', 'cfg.json', '-w', '/tmp', '--max-iterations', '7', '--code', '--no-lsp',
     '--mcp', 'browser', '--plan', '--harness', 'evaluator', '--max-tool-calls', '9', '--condensing-threshold', '12', '--debug'];
   const expected = {
-    resume: ID, config: 'cfg.json', workspace: '/tmp', maxIterations: 7, code: true, lsp: false,
+    resume: ID, continue: true, config: 'cfg.json', workspace: '/tmp', maxIterations: 7, code: true, lsp: false,
     mcp: 'browser', plan: true, harness: 'evaluator', maxToolCalls: 9, condensingThreshold: 12, debug: true,
   };
 
