@@ -570,7 +570,7 @@ Please complete this subtask and report your findings.`,
           const repaired = repairFailedToolCall(errorMsg, mcpToolList);
           if (repaired) {
             const { toolName: repairedName, args: repairedArgs } = repaired;
-            logger.warn(`  [Worker] Repaired tool call: ${repairedName} (invalid token in name)`);
+            logger.warn(`  [Worker] Repaired tool call: ${repairedName} ${formatToolCallArgs(repairedArgs)} (invalid token in name)`);
             try {
               const repResult = await this.mcpManager.getClient().executeTool(repairedName, repairedArgs);
               toolsUsed.push(repairedName);
