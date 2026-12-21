@@ -41,6 +41,7 @@ export interface SessionOptions {
   workspace?: string;
   directive?: string;
   resume?: string;
+  continue?: boolean;
   debug?: boolean;
   temperature?: number;
   maxIterations?: number;
@@ -61,6 +62,7 @@ export function addSessionOptions(cmd: Command): Command {
     .option('-w, --workspace <path>', "Workspace directory (default: the current directory; a resumed conversation's own workspace)")
     .option('-d, --directive <path>', 'Path to jiva-directive.md file')
     .option('--resume <id>', 'Continue a saved conversation: its id, with or without ".json" (see /list in chat)')
+    .option('--continue', "Continue the most recent saved conversation for this workspace (the current directory unless -w is given)")
     .option('--debug', 'Enable debug mode')
     .option('-t, --temperature <value>', 'Model temperature (0-1)', parseFloat)
     .option('--max-iterations <number>', 'Maximum agent iterations', parseInt)
@@ -105,6 +107,22 @@ export async function findSavedConversation(storage: StorageProvider, arg: strin
   throw new CliUsageError(
     `No saved conversation "${arg}". Saved conversations are in ~/.jiva/conversations; /list in jiva chat shows them.`,
   );
+}
+
+/**
+ * The most recent saved conversation whose workspace is `workspace`, for
+ * `--continue`, or an explanation of why there is none.
+ */
+export async function findLatestConversation(storage: StorageProvider, workspace: string): Promise<SavedConversation> {
+  const wanted = resolve(workspace);
+  const latest = (await storage.listConversations()).find(c => c.workspace && resolve(c.workspace) === wanted);
+  const saved = latest ? await storage.loadConversation(latest.id) : null;
+  if (!saved) {
+    throw new CliUsageError(
+      `No saved conversation for ${wanted} to continue. Start one with jiva chat; /list in chat shows all saved conversations, and --resume <id> picks one.`,
+    );
+  }
+  return saved;
 }
 
 function quoteForShell(value: string): string {
@@ -364,7 +382,14 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   // mode and the workspace everything below is built for.
   const storageProvider = await createLocalProvider();
   const conversationManager = new ConversationManager(storageProvider);
-  const resumed = options.resume ? await findSavedConversation(storageProvider, options.resume) : undefined;
+  if (options.resume && options.continue) {
+    throw new CliUsageError('Use either --resume <id> or --continue, not both.');
+  }
+  const resumed = options.resume
+    ? await findSavedConversation(storageProvider, options.resume)
+    : options.continue
+      ? await findLatestConversation(storageProvider, options.workspace || process.cwd())
+      : undefined;
 
   let useCodeMode = !!options.code || (config.codeMode?.enabled ?? false);
   if (resumed) {
