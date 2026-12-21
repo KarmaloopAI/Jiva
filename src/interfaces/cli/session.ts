@@ -42,6 +42,7 @@ export interface SessionOptions {
   directive?: string;
   resume?: string;
   continue?: boolean;
+  model?: string;
   debug?: boolean;
   temperature?: number;
   maxIterations?: number;
@@ -63,6 +64,7 @@ export function addSessionOptions(cmd: Command): Command {
     .option('-d, --directive <path>', 'Path to jiva-directive.md file')
     .option('--resume <id>', 'Continue a saved conversation: its id, with or without ".json" (see /list in chat)')
     .option('--continue', "Continue the most recent saved conversation for this workspace (the current directory unless -w is given)")
+    .option('--model <name>', 'Use this reasoning model for the session instead of the configured one (same endpoint and API key)')
     .option('--debug', 'Enable debug mode')
     .option('-t, --temperature <value>', 'Model temperature (0-1)', parseFloat)
     .option('--max-iterations <number>', 'Maximum agent iterations', parseInt)
@@ -196,6 +198,19 @@ async function loadSessionConfig(options: SessionOptions, interactive: boolean):
     toolExecution: configManager.getToolExecution(),
     debug: configManager.isDebug(),
   };
+}
+
+/**
+ * The models with the reasoning model swapped for `name` (--model): same
+ * endpoint and key. A price entered for the configured model is dropped, as it
+ * would be wrong for this one.
+ */
+export function withReasoningModel(models: LoadedConfig['models'], name: string | undefined): LoadedConfig['models'] {
+  const model = name?.trim();
+  if (name !== undefined && !model) throw new CliUsageError('--model needs a model name.');
+  if (!model || !models.reasoning) return models;
+  const { pricing: _pricing, ...reasoning } = models.reasoning;
+  return { ...models, reasoning: { ...reasoning, model, defaultModel: model } };
 }
 
 /** Build the model clients and check that they answer. */
@@ -374,6 +389,7 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   }
 
   const config = await loadSessionConfig(options, interactive);
+  config.models = withReasoningModel(config.models, options.model);
   if (options.debug || config.debug) {
     logger.setLogLevel(LogLevel.DEBUG);
   }
