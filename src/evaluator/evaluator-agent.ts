@@ -16,7 +16,7 @@ import { MCPServerManager } from '../mcp/server-manager.js';
 import { WorkspaceManager } from '../core/workspace.js';
 import { formatToolResult } from '../models/harmony.js';
 import type { Message, Tool } from '../models/base.js';
-import { logger } from '../utils/logger.js';
+import { logger, formatToolCallArgs } from '../utils/logger.js';
 import {
   runToolBatch,
   resolveToolExecutionSettings,
@@ -463,7 +463,7 @@ export class EvaluatorAgent {
           break;
         }
 
-        logger.info(`[Evaluator] Tool: ${toolName}`);
+        logger.info(`[Evaluator] Tool: ${toolName} ${formatToolCallArgs(toolArgs)}`);
         const virtualTool = this.virtualTools.find((t) => t.name === toolName);
         scheduled.push({
           index: idx,
