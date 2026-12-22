@@ -4,7 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { ConfigurationError } from '../utils/errors.js';
-import { getDefaultFilesystemAllowedPath } from '../utils/platform.js';
+import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE } from '../utils/platform.js';
 import { OpenRouterConfigSchema } from '../models/openrouter.js';
 
 /**
@@ -380,7 +380,7 @@ export class ConfigManager {
       const allowedPath = getDefaultFilesystemAllowedPath();
       this.addMCPServer('filesystem', {
         command: 'npx',
-        args: ['-y', '@modelcontextprotocol/server-filesystem', allowedPath],
+        args: ['-y', FILESYSTEM_MCP_PACKAGE, allowedPath],
         enabled: true,
       });
     }
