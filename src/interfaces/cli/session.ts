@@ -44,6 +44,7 @@ export interface SessionOptions {
   continue?: boolean;
   model?: string;
   addDir?: string[];
+  quiet?: boolean;
   debug?: boolean;
   temperature?: number;
   maxIterations?: number;
@@ -72,6 +73,7 @@ export function addSessionOptions(cmd: Command): Command {
     .option('--continue', "Continue the most recent saved conversation for this workspace (the current directory unless -w is given)")
     .option('--model <name>', 'Use this reasoning model for the session instead of the configured one (same endpoint and API key)')
     .option('--add-dir <path>', 'Also let the agent read and write files in this directory, besides your user folder and the workspace (repeatable)', collectRepeated)
+    .option('-q, --quiet', 'Print only the answer, warnings and errors: no progress log lines')
     .option('--debug', 'Enable debug mode')
     .option('-t, --temperature <value>', 'Model temperature (0-1)', parseFloat)
     .option('--max-iterations <number>', 'Maximum agent iterations', parseInt)
@@ -85,6 +87,12 @@ export function addSessionOptions(cmd: Command): Command {
     )
     .option('--max-tool-calls <number>', 'Maximum tool calls per subtask', parseInt)
     .option('--condensing-threshold <number>', 'Condensing threshold for agent', parseInt);
+}
+
+/** Informational output; --quiet turns it off (warnings and errors still use console.log directly). */
+let quiet = false;
+function say(...args: unknown[]): void {
+  if (!quiet) console.log(...args);
 }
 
 /** An error whose message is meant for the person at the terminal, without a stack trace. */
@@ -175,7 +183,7 @@ interface LoadedConfig {
  */
 async function loadSessionConfig(options: SessionOptions, interactive: boolean): Promise<LoadedConfig> {
   if (options.config) {
-    console.log(chalk.gray(`Loading configuration from: ${options.config}\n`));
+    say(chalk.gray(`Loading configuration from: ${options.config}\n`));
     const file = JSON.parse(await readFile(options.config, 'utf-8'));
     return {
       models: file.models ?? {},
@@ -244,7 +252,7 @@ async function connectModels(models: LoadedConfig['models']): Promise<ModelOrche
       )
     : undefined;
 
-  console.log(chalk.gray('Testing model connectivity...\n'));
+  say(chalk.gray('Testing model connectivity...\n'));
 
   // All configured models are pinged concurrently; results are reported in order.
   const [reasoningTest, multimodalTest, toolCallingTest] = await Promise.all([
@@ -260,7 +268,7 @@ async function connectModels(models: LoadedConfig['models']): Promise<ModelOrche
     console.log(chalk.yellow('Please check your configuration with:'), chalk.cyan('jiva config\n'));
     process.exit(1);
   }
-  console.log(chalk.green(`✓ Reasoning model connected (${reasoningTest.latency}ms)`));
+  say(chalk.green(`✓ Reasoning model connected (${reasoningTest.latency}ms)`));
 
   if (multimodalModel && multimodalTest) {
     if (!multimodalTest.success) {
@@ -268,7 +276,7 @@ async function connectModels(models: LoadedConfig['models']): Promise<ModelOrche
       console.log(chalk.gray(`  Error: ${multimodalTest.error}`));
       multimodalModel = undefined;
     } else {
-      console.log(chalk.green(`✓ Multimodal model connected (${multimodalTest.latency}ms)`));
+      say(chalk.green(`✓ Multimodal model connected (${multimodalTest.latency}ms)`));
     }
   }
 
@@ -278,11 +286,11 @@ async function connectModels(models: LoadedConfig['models']): Promise<ModelOrche
       console.log(chalk.gray(`  Error: ${toolCallingTest.error}`));
       toolCallingModel = undefined;
     } else {
-      console.log(chalk.green(`✓ Tool-calling model connected (${toolCallingTest.latency}ms) — primary for tool calls`));
+      say(chalk.green(`✓ Tool-calling model connected (${toolCallingTest.latency}ms) — primary for tool calls`));
     }
   }
 
-  console.log('');
+  say('');
 
   return new ModelOrchestrator({ reasoningModel, multimodalModel, toolCallingModel });
 }
@@ -415,6 +423,9 @@ export async function createSession(options: SessionOptions, { interactive }: { 
     throw new CliUsageError(`Unknown harness "${options.harness}". The only harness is "evaluator".`);
   }
 
+  quiet = !!options.quiet && !options.debug;
+  logger.setQuiet(quiet);
+
   const config = await loadSessionConfig(options, interactive);
   config.models = withReasoningModel(config.models, options.model);
   if (options.debug || config.debug) {
@@ -438,7 +449,7 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   if (resumed) {
     const savedIsCode = resumed.metadata.type === 'code';
     if (savedIsCode !== useCodeMode) {
-      console.log(chalk.gray(savedIsCode
+      say(chalk.gray(savedIsCode
         ? 'This is a code-mode conversation: resuming it in code mode.\n'
         : 'This is a chat conversation: resuming it in chat mode, not code mode.\n'));
     }
@@ -465,7 +476,7 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   const mcpServers = config.mcpServers;
   addDefaultMcpServers(mcpServers, workspaceDir, extraDirs);
   if (extraDirs.length > 0) {
-    console.log(chalk.gray(`Also allowed: ${extraDirs.join(', ')}\n`));
+    say(chalk.gray(`Also allowed: ${extraDirs.join(', ')}\n`));
   }
   // Decide the mode BEFORE starting MCP servers: code mode only needs the
   // servers it actually exposes, so it doesn't pay for `npx` startups of
@@ -509,7 +520,7 @@ export async function createSession(options: SessionOptions, { interactive }: { 
     });
 
     const mcpNote = codeMcpServerNames.length > 0 ? ` | MCP: ${codeMcpServerNames.join(', ')}` : '';
-    console.log(chalk.cyan(`\n${CodeAgent.indicator} Code mode active (LSP: ${lspEnabled ? 'on' : 'off'}${mcpNote})\n`));
+    say(chalk.cyan(`\n${CodeAgent.indicator} Code mode active (LSP: ${lspEnabled ? 'on' : 'off'}${mcpNote})\n`));
   } else {
     agent = new DualAgent({
       orchestrator,
@@ -521,7 +532,7 @@ export async function createSession(options: SessionOptions, { interactive }: { 
       maxIterations: options.maxIterations || 20, // Worker's iteration limit per subtask
       maxToolCalls: options.maxToolCalls,
       autoSave: true,
-      condensingThreshold: options.condensingThreshold ?? 30,
+      condensingThreshold: options.condensingThreshold, // the agent's own default (30) applies when unset; passing 30 here made every run warn that it is deprecated
       compactionThreshold: config.compaction?.threshold,
       maxMessagesBeforeCondense: config.compaction?.maxMessages,
       toolExecution: config.toolExecution,
@@ -531,12 +542,12 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   if (resumed) {
     await agent.loadConversation(resumed.metadata.id);
     const title = resumed.metadata.title || 'Untitled conversation';
-    console.log(chalk.green(`✓ Resumed "${title}" (${resumed.metadata.messageCount} messages)\n`));
+    say(chalk.green(`✓ Resumed "${title}" (${resumed.metadata.messageCount} messages)\n`));
   }
 
   const planMode = useCodeMode && !!options.plan;
   if (planMode) {
-    console.log(chalk.cyan('Plan mode active: implementation plans will be shown for approval before execution.\n'));
+    say(chalk.cyan('Plan mode active: implementation plans will be shown for approval before execution.\n'));
   }
 
   let harness: EvaluatorHarness | undefined;
@@ -559,7 +570,7 @@ export async function createSession(options: SessionOptions, { interactive }: { 
       }),
       toolExecution: config.toolExecution,
     });
-    console.log(chalk.magenta('⚡ Evaluator harness active — a supervisor agent will validate task completion after each response.\n'));
+    say(chalk.magenta('⚡ Evaluator harness active — a supervisor agent will validate task completion after each response.\n'));
   }
 
   return { agent, harness, planMode, personaManager, codeMode: useCodeMode, resumed };
