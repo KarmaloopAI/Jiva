@@ -8,6 +8,9 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createHash } from 'node:crypto';
 
@@ -56,6 +59,14 @@ const server = http.createServer((req, res) => {
       res.end(body === undefined ? '' : JSON.stringify(body));
     };
     const p = decodeURIComponent(url.pathname);
+    // The client still asks for Application Default Credentials; answer as the
+    // GCE metadata server would, so the test needs no real credentials.
+    if (p.startsWith('/computeMetadata/v1')) {
+      res.setHeader('Metadata-Flavor', 'Google');
+      if (p.endsWith('/token')) return send(200, { access_token: 'fake-token', expires_in: 3600, token_type: 'Bearer' });
+      res.setHeader('content-type', 'application/json');
+      return res.end(p.endsWith('/project/project-id') ? 'test-project' : JSON.stringify({ email: 'fake@example.iam', scopes: [] }));
+    }
     const prefix = `/storage/v1/b/${BUCKET}`;
     if ((req.method === 'POST' || req.method === 'PUT') && p.startsWith(`/upload/storage/v1/b/${BUCKET}/o`)) {
       const ct = String(req.headers['content-type'] ?? '');
@@ -100,7 +111,12 @@ const server = http.createServer((req, res) => {
 });
 
 await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
-process.env.STORAGE_EMULATOR_HOST = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+const origin = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+process.env.STORAGE_EMULATOR_HOST = `http://${origin}`;
+process.env.GCE_METADATA_HOST = origin;
+delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
+// Keep a developer's own gcloud login out of the test.
+process.env.CLOUDSDK_CONFIG = fs.mkdtempSync(path.join(os.tmpdir(), 'jiva-no-gcloud-'));
 const { GCPBucketProvider } = await import('./gcp-bucket-provider.js');
 
 after(() => { server.close(); server.closeAllConnections(); });

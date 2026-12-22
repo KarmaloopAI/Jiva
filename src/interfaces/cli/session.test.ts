@@ -102,7 +102,8 @@ function agentWithConversation(id: string | null): IAgent {
   return { getConversationManager: () => ({ getCurrentConversationId: () => id }) } as unknown as IAgent;
 }
 
-test('resumeCommand names the current conversation, and repeats --config as an absolute, quoted path', () => {
+// The expected strings are POSIX paths and POSIX shell quoting; Windows paths resolve to drive letters.
+test('resumeCommand names the current conversation, and repeats --config as an absolute, quoted path', { skip: process.platform === 'win32' }, () => {
   assert.equal(resumeCommand(agentWithConversation(ID)), `jiva chat --resume ${ID}`);
   assert.equal(resumeCommand(agentWithConversation(ID), {}, 'run'), `jiva run --resume ${ID} "<next prompt>"`);
   assert.equal(
