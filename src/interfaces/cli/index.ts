@@ -17,6 +17,7 @@ import { createModelClient } from '../../models/model-client.js';
 import { modelClientConfigFromStored } from '../../models/client-config.js';
 import { MCPClient } from '../../mcp/client.js';
 import { existsSync } from 'fs';
+import { argvWithDefaultCommand } from './argv.js';
 import { logger } from '../../utils/logger.js';
 import { orchestrationLogger } from '../../utils/orchestration-logger.js';
 import { readFileSync } from 'fs';
@@ -663,19 +664,16 @@ program
     process.exit(exitCode(checks));
   });
 
-// Default command (interactive chat)
-program.action(async (options) => {
-  // A word that is not a command (`jiva setpu`) is a typo, not a request to
-  // start chat and run the setup wizard.
+// Anything that is not a command: `jiva setpu` is a typo, not a request to
+// start chat and run the setup wizard. (`jiva` alone and `jiva --code` get
+// `chat` inserted before parsing; see argv.ts.)
+program.action(() => {
   if (program.args.length > 0) {
     program.error(`unknown command '${program.args[0]}'. Run 'jiva --help' to see the commands.`);
   }
-  // If no command specified, run chat with the same options
-  const args = process.argv.slice(2);
-  // Insert 'chat' as the command if not already present
-  const hasCommand = args.some(arg => ['chat', 'run', 'setup', 'config', 'doctor', 'persona', 'benchmark'].includes(arg));
-  const newArgs = hasCommand ? args : ['chat', ...args];
-  await program.parseAsync(['node', 'jiva', ...newArgs]);
 });
 
-program.parse();
+program.parseAsync(argvWithDefaultCommand(process.argv.slice(2)), { from: 'user' }).catch((error) => {
+  logger.error('Unexpected error', error);
+  process.exit(1);
+});
