@@ -72,7 +72,7 @@ jiva chat --resume conv-0156261b-f862-4c72-8f89-64e05c21f7a6
 jiva run --resume conv-0156261b-f862-4c72-8f89-64e05c21f7a6 "Now add tests for it"
 ```
 
-`jiva chat` and `jiva run` take the same options (`--config`, `--workspace`, `--directive`, `--code`, `--max-iterations`, `--harness`, `--plan`, …); `jiva run --help` lists them. `jiva run` prints only the answer, warnings and errors; add `--verbose` to see the progress log (`jiva chat` shows it unless you pass `-q`).
+`jiva chat` and `jiva run` take the same options (`--config`, `--workspace`, `--directive`, `--code`, `--max-iterations`, `--harness`, `--plan`, …); `jiva run --help` lists them. `jiva run` prints only the answer, warnings and errors; add `--verbose` to see the progress log (`jiva chat` shows it unless you pass `-q`). For scripts, `jiva run --output-format json "..."` prints one JSON object on stdout: `ok`, `result`, `sessionId`, `toolsUsed`, `iterations`, `usage` (and `error` when `ok` is false, with exit code 1). Anything else the run prints goes to stderr.
 
 ### Resuming a conversation
 
