@@ -13,7 +13,7 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import { existsSync, statSync } from 'fs';
 import { readFile } from 'fs/promises';
-import { basename, resolve } from 'path';
+import { basename, parse, resolve } from 'path';
 import { configManager } from '../../core/config.js';
 import type { CodeModeConfig, ToolExecutionConfig } from '../../core/config.js';
 import { createModelClient } from '../../models/model-client.js';
@@ -43,6 +43,7 @@ export interface SessionOptions {
   resume?: string;
   continue?: boolean;
   model?: string;
+  addDir?: string[];
   debug?: boolean;
   temperature?: number;
   maxIterations?: number;
@@ -56,6 +57,11 @@ export interface SessionOptions {
   condensingThreshold?: number;
 }
 
+/** commander accumulator for an option that can be given more than once. */
+function collectRepeated(value: string, previous?: string[]): string[] {
+  return [...(previous ?? []), value];
+}
+
 /** Add the options `jiva chat` and `jiva run` share. */
 export function addSessionOptions(cmd: Command): Command {
   return cmd
@@ -65,6 +71,7 @@ export function addSessionOptions(cmd: Command): Command {
     .option('--resume <id>', 'Continue a saved conversation: its id, with or without ".json" (see /list in chat)')
     .option('--continue', "Continue the most recent saved conversation for this workspace (the current directory unless -w is given)")
     .option('--model <name>', 'Use this reasoning model for the session instead of the configured one (same endpoint and API key)')
+    .option('--add-dir <path>', 'Also let the agent read and write files in this directory, besides your user folder and the workspace (repeatable)', collectRepeated)
     .option('--debug', 'Enable debug mode')
     .option('-t, --temperature <value>', 'Model temperature (0-1)', parseFloat)
     .option('--max-iterations <number>', 'Maximum agent iterations', parseInt)
@@ -292,12 +299,32 @@ function resolveCodeModeMcpNames(mcpServers: Record<string, any>, mcpOption?: st
 }
 
 /**
+ * The directories named with --add-dir, as absolute paths without repeats.
+ * Each has to exist and be a directory, and the filesystem root is refused
+ * (the filesystem server rejects it, and it would open the whole disk).
+ */
+export function resolveAddDirs(dirs: string[] | undefined, base: string = process.cwd()): string[] {
+  const out: string[] = [];
+  for (const dir of dirs ?? []) {
+    const abs = resolve(base, dir);
+    if (!isDirectory(abs)) {
+      throw new CliUsageError(`--add-dir ${dir}: ${existsSync(abs) ? 'not a directory' : 'no such directory'} (${abs}).`);
+    }
+    if (parse(abs).root === abs) {
+      throw new CliUsageError(`--add-dir ${dir}: the filesystem root is not allowed. Name the folder you want.`);
+    }
+    if (!out.includes(abs)) out.push(abs);
+  }
+  return out;
+}
+
+/**
  * Make sure the filesystem and shell servers are configured. The filesystem
  * server rejects "/", so it gets the platform's user folder (/Users, /home,
  * C:\Users) plus the workspace; Jiva can still reach any file the OS allows.
  */
-function addDefaultMcpServers(mcpServers: Record<string, any>, workspaceDir: string): void {
-  const allowedPaths = [...new Set([getDefaultFilesystemAllowedPath(), workspaceDir].filter(Boolean))];
+export function addDefaultMcpServers(mcpServers: Record<string, any>, workspaceDir: string, extraDirs: string[] = []): void {
+  const allowedPaths = [...new Set([getDefaultFilesystemAllowedPath(), workspaceDir, ...extraDirs].filter(Boolean))];
   if (!mcpServers['filesystem']) {
     mcpServers['filesystem'] = {
       command: 'npx',
@@ -431,10 +458,15 @@ export async function createSession(options: SessionOptions, { interactive }: { 
     }
   }
 
+  const extraDirs = resolveAddDirs(options.addDir);
+
   const orchestrator = await connectModels(config.models);
 
   const mcpServers = config.mcpServers;
-  addDefaultMcpServers(mcpServers, workspaceDir);
+  addDefaultMcpServers(mcpServers, workspaceDir, extraDirs);
+  if (extraDirs.length > 0) {
+    console.log(chalk.gray(`Also allowed: ${extraDirs.join(', ')}\n`));
+  }
   // Decide the mode BEFORE starting MCP servers: code mode only needs the
   // servers it actually exposes, so it doesn't pay for `npx` startups of
   // servers it never uses.

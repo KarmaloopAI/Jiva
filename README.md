@@ -64,6 +64,9 @@ jiva chat --continue
 # Try another model on the same endpoint and key, for this session only
 jiva chat --model gpt-oss-120b
 
+# Give the agent access to another folder (repeatable), e.g. data outside your home
+jiva chat --add-dir /mnt/data --add-dir ../shared-libs
+
 # Continue a saved conversation, interactively or with one more prompt
 jiva chat --resume conv-0156261b-f862-4c72-8f89-64e05c21f7a6
 jiva run --resume conv-0156261b-f862-4c72-8f89-64e05c21f7a6 "Now add tests for it"

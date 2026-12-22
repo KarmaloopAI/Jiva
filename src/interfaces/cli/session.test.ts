@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
 import { Command } from 'commander';
 import {
+  addDefaultMcpServers,
   addSessionOptions,
+  resolveAddDirs,
   CliUsageError,
   findLatestConversation,
   findSavedConversation,
@@ -120,10 +122,10 @@ test('resumeCommand says nothing when no conversation has been saved', () => {
 
 test('chat and run parse the same session options', () => {
   const argv = ['--resume', ID, '--continue', '--model', 'm1', '-c', 'cfg.json', '-w', '/tmp', '--max-iterations', '7', '--code', '--no-lsp',
-    '--mcp', 'browser', '--plan', '--harness', 'evaluator', '--max-tool-calls', '9', '--condensing-threshold', '12', '--debug'];
+    '--add-dir', '/data/a', '--add-dir', '/data/b', '--mcp', 'browser', '--plan', '--harness', 'evaluator', '--max-tool-calls', '9', '--condensing-threshold', '12', '--debug'];
   const expected = {
     resume: ID, continue: true, model: 'm1', config: 'cfg.json', workspace: '/tmp', maxIterations: 7, code: true, lsp: false,
-    mcp: 'browser', plan: true, harness: 'evaluator', maxToolCalls: 9, condensingThreshold: 12, debug: true,
+    addDir: ['/data/a', '/data/b'], mcp: 'browser', plan: true, harness: 'evaluator', maxToolCalls: 9, condensingThreshold: 12, debug: true,
   };
 
   const chat = addSessionOptions(new Command('chat').exitOverride());
@@ -134,4 +136,41 @@ test('chat and run parse the same session options', () => {
   run.parse(['do it', ...argv], { from: 'user' });
   assert.deepEqual(run.opts(), expected);
   assert.deepEqual(run.args, ['do it']);
+});
+
+test('--add-dir: resolves against the base, drops repeats, and accepts none', () => {
+  const base = mkdtempSync(join(tmpdir(), 'jiva-adddir-'));
+  try {
+    mkdirSync(join(base, 'a'));
+    mkdirSync(join(base, 'b'));
+    assert.deepEqual(resolveAddDirs(undefined, base), []);
+    assert.deepEqual(resolveAddDirs(['a', join(base, 'b'), './a'], base), [join(base, 'a'), join(base, 'b')]);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('--add-dir: a missing path, a file and the filesystem root are refused with a one-line message', () => {
+  const base = mkdtempSync(join(tmpdir(), 'jiva-adddir-'));
+  try {
+    writeFileSync(join(base, 'f.txt'), 'x');
+    assert.throws(() => resolveAddDirs(['nope'], base), (e: unknown) => e instanceof CliUsageError && /--add-dir nope: no such directory/.test(e.message));
+    assert.throws(() => resolveAddDirs(['f.txt'], base), (e: unknown) => e instanceof CliUsageError && /not a directory/.test(e.message));
+    assert.throws(() => resolveAddDirs([parse(base).root], base), (e: unknown) => e instanceof CliUsageError && /filesystem root is not allowed/.test(e.message));
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('--add-dir: the extra directories reach the filesystem server, after the user folder and the workspace', () => {
+  const servers: Record<string, any> = {};
+  addDefaultMcpServers(servers, '/work/proj', ['/data/a', '/data/b']);
+  const args: string[] = servers.filesystem.args;
+  assert.equal(args[0], '-y');
+  assert.match(args[1], /^@modelcontextprotocol\/server-filesystem@2$/);
+  assert.deepEqual(args.slice(-3), ['/work/proj', '/data/a', '/data/b']);
+
+  const again: Record<string, any> = { filesystem: { command: 'npx', args: ['old'], enabled: true } };
+  addDefaultMcpServers(again, '/work/proj', ['/data/a']);
+  assert.ok(again.filesystem.args.includes('/data/a'));
 });
