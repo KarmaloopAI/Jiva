@@ -62,7 +62,7 @@
   },
   "homepage": "https://github.com/KarmaloopAI/Jiva#readme",
   "dependencies": {
-    "@google-cloud/storage": "^7.0.0",
+    "@google-cloud/storage": "^9.1.0",
     "@modelcontextprotocol/sdk": "^1.0.4",
     "@modelcontextprotocol/server-filesystem": "^2.5.0",
     "archiver": "^7.0.1",
