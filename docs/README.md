@@ -12,6 +12,7 @@
 | Understand the two execution modes | [User Guides → Execution Modes](user-guides/EXECUTION_MODES.md) |
 | Configure your model provider | [User Guides → Configuration](user-guides/CONFIGURATION.md) |
 | Use OpenRouter with ranked providers | [User Guides → OpenRouter](user-guides/OPENROUTER.md) |
+| Connect MCP servers (browser, GitHub, databases, anything MCP) | [User Guides → MCP Servers](user-guides/MCP_SERVERS.md) |
 | Try the benchmark suite | [User Guides → Benchmarking](user-guides/BENCHMARK.md) |
 | Learn REPL commands and skills | [User Guides → Skills & Personas](user-guides/SKILLS.md) |
 
