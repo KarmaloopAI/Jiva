@@ -34,9 +34,14 @@ export interface REPLOptions {
    * that skill's SKILL.md and prepend its body to the next user message.
    */
   personaManager?: PersonaManager;
+  /**
+   * Called just before Ctrl+C at the prompt forces the process to exit because
+   * cleanup took too long, so last words (the resume hint) still get printed.
+   */
+  onForcedExit?: () => void;
 }
 
-function exitRepl(rl: readline.Interface): void {
+function exitRepl(rl: readline.Interface, onForcedExit?: () => void): void {
   process.stdout.write('\n');
   console.log(chalk.gray('Goodbye!\n'));
   // Close readline — fires 'close' → closeHandler → resolve(null) → loop breaks
@@ -45,11 +50,76 @@ function exitRepl(rl: readline.Interface): void {
   // Safety net: if the graceful cleanup chain doesn't reach process.exit(0) within
   // 500 ms (e.g. LSP shutdown stalls in code mode), force exit.
   // .unref() means the timer won't keep the process alive on its own.
-  setTimeout(() => process.exit(0), 500).unref();
+  setTimeout(() => {
+    onForcedExit?.();
+    process.exit(0);
+  }, 500).unref();
+}
+
+/** Print a plan produced by agent.plan() for the user to approve. */
+export function showPlan(planText: string): void {
+  console.log(chalk.bold.cyan('\n── Implementation Plan ──────────────────────────────────────────\n'));
+  console.log(formatForCLI(planText));
+  console.log(chalk.bold.cyan('─────────────────────────────────────────────────────────────────\n'));
+}
+
+/** The message that asks the agent to carry out a plan the user approved. */
+export function approvedPlanMessage(request: string, planText: string): string {
+  return (
+    `${request}\n\n` +
+    `[The following implementation plan was reviewed and approved by the user. ` +
+    `Implement it exactly as described.]\n\n${planText}`
+  );
+}
+
+/** Print what an evaluator-harness run produced: the main agent's answer, then the evaluation. */
+export function printHarnessResult(harnessResult: import('../../evaluator/types.js').HarnessResult): void {
+  console.log(chalk.bold.green('\nJiva:'));
+  console.log(formatForCLI(harnessResult.mainAgentResponse));
+  console.log(chalk.gray(`[Iterations: ${harnessResult.mainAgentIterations}]`));
+
+  const ev = harnessResult.evaluation;
+  console.log('');
+  const inconclusive = !ev.passed && ev.gaps.length === 0;
+  if (ev.passed) {
+    console.log(
+      chalk.bold.green('⚡ Evaluation: ') +
+      chalk.green(`✓ Passed`) +
+      chalk.gray(` — ${ev.nudgesSent} nudge(s), ${ev.cyclesRan} cycle(s)`),
+    );
+  } else if (inconclusive) {
+    console.log(
+      chalk.bold.yellow('⚡ Evaluation: ') +
+      chalk.yellow(`~ Inconclusive`) +
+      chalk.gray(` after ${ev.cyclesRan} cycle(s), ${ev.nudgesSent} nudge(s)`),
+    );
+  } else {
+    console.log(
+      chalk.bold.magenta('⚡ Evaluation: ') +
+      chalk.red(`✗ ${ev.gaps.length} gap(s) remain`) +
+      chalk.gray(` after ${ev.cyclesRan} cycle(s), ${ev.nudgesSent} nudge(s)`),
+    );
+    for (const gap of ev.gaps) {
+      console.log(chalk.red(`  • ${gap}`));
+    }
+  }
+  if (ev.summary) {
+    console.log(chalk.gray(`  ${ev.summary}`));
+  }
+
+  if (harnessResult.mainAgentTokenUsage) {
+    const mtu = harnessResult.mainAgentTokenUsage;
+    console.log(chalk.gray(`  Main tokens: ${k(mtu.promptTokens)}p / ${k(mtu.completionTokens)}c = ${k(mtu.totalTokens)} total`));
+  }
+  if (harnessResult.evaluatorTokenUsage) {
+    const etu = harnessResult.evaluatorTokenUsage;
+    console.log(chalk.gray(`  Eval tokens: ${k(etu.promptTokens)}p / ${k(etu.completionTokens)}c = ${k(etu.totalTokens)} total`));
+  }
+  console.log('');
 }
 
 export async function startREPL(options: REPLOptions): Promise<void> {
-  const { agent, planMode = false, harness, personaManager } = options;
+  const { agent, planMode = false, harness, personaManager, onForcedExit } = options;
 
   console.log(chalk.bold.cyan('\n∞ Jiva Agent - Interactive Mode\n'));
   console.log(chalk.gray('Type your message and press Enter. Type /help for commands or /exit to quit.\n'));
@@ -101,16 +171,26 @@ export async function startREPL(options: REPLOptions): Promise<void> {
       stopCurrentAgent();
     } else {
       // Idle at the prompt — exit cleanly.
-      exitRepl(rl);
+      exitRepl(rl, onForcedExit);
     }
   };
   process.on('SIGINT', sigintHandler);
+
+  // Input can end while the agent is still answering (Ctrl+D, or the end of
+  // piped input). 'close' has fired by the next prompt, so waiting for it would
+  // never return: Node then exited silently, skipping cleanup and the resume hint.
+  let inputClosed = false;
+  rl.once('close', () => { inputClosed = true; });
 
   // Promisified readline input.
   // Each listener removes the other when it fires to avoid stale registrations
   // accumulating across iterations.
   function askForInput(): Promise<string | null> {
     return new Promise(resolve => {
+      if (inputClosed) {
+        resolve(null);
+        return;
+      }
       process.stdout.write(chalk.bold.blue('You: '));
       const lineHandler = (line: string) => {
         rl.removeListener('close', closeHandler);
@@ -267,9 +347,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
         continue;
       }
 
-      console.log(chalk.bold.cyan('\n── Implementation Plan ──────────────────────────────────────────\n'));
-      console.log(formatForCLI(planText));
-      console.log(chalk.bold.cyan('─────────────────────────────────────────────────────────────────\n'));
+      showPlan(planText);
 
       rl.pause();
       const { approved } = await inquirer.prompt([{
@@ -287,10 +365,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
       }
 
       // Inject the approved plan so the agent knows what to implement
-      messageToSend =
-        `${trimmedMessage}\n\n` +
-        `[The following implementation plan was reviewed and approved by the user. ` +
-        `Implement it exactly as described.]\n\n${planText}`;
+      messageToSend = approvedPlanMessage(trimmedMessage, planText);
       console.log('');
     }
 
@@ -316,52 +391,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
         const harnessResult = await harness.run(messageToSend);
 
         spinner.stop();
-
-        // Main agent response
-        console.log(chalk.bold.green('\nJiva:'));
-        console.log(formatForCLI(harnessResult.mainAgentResponse));
-        console.log(chalk.gray(`[Iterations: ${harnessResult.mainAgentIterations}]`));
-
-        // Evaluation result
-        const ev = harnessResult.evaluation;
-        console.log('');
-        const inconclusive = !ev.passed && ev.gaps.length === 0;
-        if (ev.passed) {
-          console.log(
-            chalk.bold.green('⚡ Evaluation: ') +
-            chalk.green(`✓ Passed`) +
-            chalk.gray(` — ${ev.nudgesSent} nudge(s), ${ev.cyclesRan} cycle(s)`),
-          );
-        } else if (inconclusive) {
-          console.log(
-            chalk.bold.yellow('⚡ Evaluation: ') +
-            chalk.yellow(`~ Inconclusive`) +
-            chalk.gray(` after ${ev.cyclesRan} cycle(s), ${ev.nudgesSent} nudge(s)`),
-          );
-        } else {
-          console.log(
-            chalk.bold.magenta('⚡ Evaluation: ') +
-            chalk.red(`✗ ${ev.gaps.length} gap(s) remain`) +
-            chalk.gray(` after ${ev.cyclesRan} cycle(s), ${ev.nudgesSent} nudge(s)`),
-          );
-          for (const gap of ev.gaps) {
-            console.log(chalk.red(`  • ${gap}`));
-          }
-        }
-        if (ev.summary) {
-          console.log(chalk.gray(`  ${ev.summary}`));
-        }
-
-        const k = (n: number) => n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
-        if (harnessResult.mainAgentTokenUsage) {
-          const mtu = harnessResult.mainAgentTokenUsage;
-          console.log(chalk.gray(`  Main tokens: ${k(mtu.promptTokens)}p / ${k(mtu.completionTokens)}c = ${k(mtu.totalTokens)} total`));
-        }
-        if (harnessResult.evaluatorTokenUsage) {
-          const etu = harnessResult.evaluatorTokenUsage;
-          console.log(chalk.gray(`  Eval tokens: ${k(etu.promptTokens)}p / ${k(etu.completionTokens)}c = ${k(etu.totalTokens)} total`));
-        }
-        console.log('');
+        printHarnessResult(harnessResult);
       } else {
         // ── Standard mode ────────────────────────────────────────────────
         // The agent may hit its step limit before finishing. When it does we let
@@ -441,6 +471,7 @@ function showHelp() {
   console.log('  /save          - Save current conversation');
   console.log('  /load          - Load a saved conversation');
   console.log('  /list          - List all saved conversations');
+  console.log(chalk.gray('  To pick one up from the shell: jiva chat --resume <id> (or jiva run --resume <id> "<prompt>")'));
   console.log('');
   console.log(chalk.bold('Skills (from ~/.claude/skills/ or active persona):'));
   console.log('  /<skill-name>  - Load a skill and enter your request (e.g. /graphify)');

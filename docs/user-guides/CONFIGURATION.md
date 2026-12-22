@@ -516,6 +516,8 @@ jiva run "analyze this code" --config ./config/production.json
 jiva chat --config ./team-config.json --workspace ./src --directive ./jiva-directive.md
 ```
 
+`jiva chat` and `jiva run` read the file the same way: its `models` and `mcpServers`, and its `codeMode`, `compaction`, `toolExecution` and `debug` settings when it has them. Sections the file leaves out come from the default configuration (`~/.jiva/config.json`). When a session started with `--config` ends, the command it prints for resuming the conversation repeats `--config`.
+
 ### Config File Format
 
 The custom config file uses the same format as the default configuration:

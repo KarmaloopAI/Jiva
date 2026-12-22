@@ -1,7 +1,7 @@
 {
   "name": "jiva-core",
-  "version": "0.3.55",
-  "description": "Open source autonomous AI agent for your terminal. Plans and executes tasks with a Manager + Worker architecture, full MCP support, native Sarvam-105B and gpt-oss-120b support, and a code mode with LSP integration for software engineering.",
+  "version": "0.3.56",
+  "description": "Open source autonomous AI agent for your terminal, built to work with any model. Plans and executes tasks with a Manager + Worker architecture, full MCP support, Sarvam and other Indian models, and a code mode with LSP integration for software engineering.",
   "main": "dist/index.js",
   "bin": {
     "jiva": "dist/interfaces/cli/index.js"
