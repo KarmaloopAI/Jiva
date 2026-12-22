@@ -11,7 +11,7 @@ and how Jiva schedules MCP tool calls.
 The agent is only as capable as the tools it can call. Out of the box Jiva ships with one MCP
 server enabled:
 
-- **filesystem** - read, write, search and move files inside the workspace.
+- **filesystem** - read, write, search and move files in your user folders (`/Users` on macOS, `/home` on Linux, `C:\Users` on Windows by default).
 
 Everything else is one config entry away. Popular servers include:
 
