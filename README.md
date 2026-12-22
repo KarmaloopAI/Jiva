@@ -58,6 +58,12 @@ jiva run "What changed in the last 5 commits?"
 # Single prompt in code mode
 jiva run "Add error handling to the database module" --code
 
+# Pick up where you left off in this folder
+jiva chat --continue
+
+# Try another model on the same endpoint and key, for this session only
+jiva chat --model gpt-oss-120b
+
 # Continue a saved conversation, interactively or with one more prompt
 jiva chat --resume conv-0156261b-f862-4c72-8f89-64e05c21f7a6
 jiva run --resume conv-0156261b-f862-4c72-8f89-64e05c21f7a6 "Now add tests for it"
@@ -181,9 +187,14 @@ jiva config
 
 # View current configuration and file path
 jiva config --show
+
+# Check that everything a first run needs is in place
+jiva doctor
 ```
 
-Configuration is stored at `~/.config/jiva-nodejs/config.json` (Linux/macOS) or `%APPDATA%\jiva-nodejs\config.json` (Windows).
+`jiva doctor` checks the Node.js version, the config file, each model's API key and connection, the MCP servers' commands and the workspace, and says what to fix. `--offline` skips the model call, `--connect` also starts each MCP server and counts its tools, and `--json` prints the result for scripts. It exits 1 if anything failed.
+
+Configuration is stored at `~/.jiva/config.json` (`%USERPROFILE%\.jiva\config.json` on Windows). Older installs kept it under `jiva-nodejs`; Jiva moves it the first time it runs.
 
 ### Provider examples
 

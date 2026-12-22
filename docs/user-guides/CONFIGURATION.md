@@ -7,8 +7,10 @@ Jiva supports any OpenAI-compatible API provider including Krutrim, Groq, Sarvam
 ## Configuration Location
 
 Your configuration is stored at:
-- macOS/Linux: `~/.config/jiva-nodejs/config.json`
-- Windows: `%APPDATA%\jiva-nodejs\config.json`
+- macOS/Linux: `~/.jiva/config.json`
+- Windows: `%USERPROFILE%\.jiva\config.json`
+
+Older installs kept it under `jiva-nodejs` (for example `~/Library/Preferences/jiva-nodejs` on macOS); Jiva moves it the first time it runs.
 
 You can view the exact path and current configuration with:
 ```bash
@@ -19,7 +21,7 @@ This displays:
 ```
 ∞ Jiva Configuration
 
-Configuration source: /Users/username/.config/jiva-nodejs/config.json
+Configuration source: /Users/username/.jiva/config.json
 
 Reasoning Model:
   Endpoint: https://api.groq.com/openai/v1/chat/completions
