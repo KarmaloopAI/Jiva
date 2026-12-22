@@ -1,5 +1,7 @@
 # Jiva Troubleshooting Guide
 
+Start with `jiva doctor`. It checks the Node.js version, your config file, each model's key and connection, the MCP servers and the workspace, and says what to fix. Add `--connect` to start each MCP server too.
+
 ## MCP Server Issues
 
 ### Error: "Failed to connect to MCP server 'commands'"
@@ -17,7 +19,7 @@ Delete your config and re-run setup:
 
 ```bash
 # Remove old config
-rm -rf ~/Library/Preferences/jiva-nodejs/
+rm -rf ~/.jiva/config.json
 
 # Rebuild (if you made changes)
 npm run build
@@ -44,10 +46,10 @@ npx jiva setup
 1. Open config file:
    ```bash
    # macOS
-   open ~/Library/Preferences/jiva-nodejs/config.json
+   open ~/.jiva/config.json
 
    # Linux
-   nano ~/.config/jiva-nodejs/config.json
+   nano ~/.jiva/config.json
    ```
 
 2. Find the `commands` server entry and set `enabled: false`:
@@ -312,7 +314,7 @@ Reset configuration:
 cp ~/Library/Preferences/jiva-nodejs/config.json ~/jiva-config-backup.json
 
 # Delete config
-rm -rf ~/Library/Preferences/jiva-nodejs/
+rm -rf ~/.jiva/config.json
 
 # Re-run setup
 npx jiva setup
@@ -366,7 +368,7 @@ This will show:
 
 | Issue | Quick Fix |
 |-------|-----------|
-| MCP server error | `rm -rf ~/Library/Preferences/jiva-nodejs/ && npx jiva setup` |
+| MCP server error | `rm -rf ~/.jiva/config.json && npx jiva setup` |
 | Build error | `npm run type-check` then fix errors |
 | Command not found | Use `npx jiva` instead |
 | Changes not working | `npm run build` |
@@ -385,7 +387,7 @@ This will show:
 ```bash
 # Complete reset
 rm -rf node_modules dist/
-rm -rf ~/Library/Preferences/jiva-nodejs/
+rm -rf ~/.jiva/config.json
 npm install
 npm run build
 npm link

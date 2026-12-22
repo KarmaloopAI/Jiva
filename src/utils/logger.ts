@@ -11,6 +11,7 @@ export enum LogLevel {
 class Logger {
   private static instance: Logger;
   private logLevel: LogLevel = LogLevel.INFO;
+  private silent = false;
   private personaContext: string | null = null;
   
   // Session-scoped persona contexts for concurrent HTTP sessions
@@ -29,6 +30,11 @@ class Logger {
 
   setLogLevel(level: LogLevel) {
     this.logLevel = level;
+  }
+
+  /** Drop every log line (commands that print their own report, like `jiva doctor`). */
+  setSilent(silent: boolean) {
+    this.silent = silent;
   }
 
   /**
@@ -97,6 +103,7 @@ class Logger {
   }
 
   private log(level: LogLevel, message: string, ...args: any[]) {
+    if (this.silent) return;
     const levelOrder = [LogLevel.DEBUG, LogLevel.INFO, LogLevel.WARN, LogLevel.ERROR, LogLevel.SUCCESS];
     const currentLevelIndex = levelOrder.indexOf(this.logLevel);
     const messageLevelIndex = levelOrder.indexOf(level);

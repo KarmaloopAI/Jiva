@@ -12,6 +12,11 @@ import { runSetupWizard, updateConfiguration } from './setup-wizard.js';
 import { startREPL, showPlan, approvedPlanMessage, printHarnessResult } from './repl.js';
 import { addSessionOptions, createSession, resumeCommand, CliUsageError, type SessionOptions } from './session.js';
 import type { IAgent } from '../../core/agent-interface.js';
+import { runChecks, formatChecks, exitCode, whichOnPath, dirIsWritable, summarize, type DoctorDeps } from './doctor.js';
+import { createModelClient } from '../../models/model-client.js';
+import { modelClientConfigFromStored } from '../../models/client-config.js';
+import { MCPClient } from '../../mcp/client.js';
+import { existsSync } from 'fs';
 import { logger } from '../../utils/logger.js';
 import { orchestrationLogger } from '../../utils/orchestration-logger.js';
 import { readFileSync } from 'fs';
@@ -146,7 +151,7 @@ program
         if (config.models?.reasoning) {
           console.log(chalk.bold('Reasoning Model:'));
           console.log(chalk.gray('  Endpoint:'), config.models.reasoning.endpoint);
-          console.log(chalk.gray('  Model:'), config.models.reasoning.defaultModel);
+          console.log(chalk.gray('  Model:'), config.models.reasoning.model || config.models.reasoning.defaultModel);
           printOpenRouterRouting(config.models.reasoning.openrouter);
           console.log(chalk.gray('  Harmony Format:'), config.models.reasoning.useHarmonyFormat ? 'Yes' : 'No');
           console.log(chalk.gray('  Vision:'), config.models.reasoning.hasVision ? 'Yes' : 'No');
@@ -156,7 +161,7 @@ program
         if (config.models?.multimodal) {
           console.log(chalk.bold('Multimodal Model:'));
           console.log(chalk.gray('  Endpoint:'), config.models.multimodal.endpoint);
-          console.log(chalk.gray('  Model:'), config.models.multimodal.defaultModel);
+          console.log(chalk.gray('  Model:'), config.models.multimodal.model || config.models.multimodal.defaultModel);
           printOpenRouterRouting(config.models.multimodal.openrouter);
           console.log();
         }
@@ -164,7 +169,7 @@ program
         if (config.models?.toolCalling) {
           console.log(chalk.bold('Tool-Calling Model:'), chalk.green('(primary for tool calls)'));
           console.log(chalk.gray('  Endpoint:'), config.models.toolCalling.endpoint);
-          console.log(chalk.gray('  Model:'), config.models.toolCalling.defaultModel);
+          console.log(chalk.gray('  Model:'), config.models.toolCalling.model || config.models.toolCalling.defaultModel);
           printOpenRouterRouting(config.models.toolCalling.openrouter);
           console.log(chalk.gray('  Vision:'), config.models.toolCalling.hasVision ? 'Yes' : 'No');
           console.log();
@@ -612,12 +617,63 @@ program
     }
   });
 
+program
+  .command('doctor')
+  .description('Check Node, config, model key and connection, MCP servers and workspace')
+  .option('--offline', 'Do not call the model (skip the connection test)')
+  .option('--connect', 'Start each enabled MCP server and count its tools (slow; may download packages)')
+  .option('--json', 'Print the result as JSON')
+  .action(async (options: { offline?: boolean; connect?: boolean; json?: boolean }) => {
+    logger.setSilent(true); // the report below is the output
+    const configPath = configManager.getConfigPath();
+    let config;
+    let configError: string | undefined;
+    try {
+      config = configManager.getConfig();
+    } catch (error) {
+      configError = error instanceof Error ? error.message : String(error);
+    }
+    const deps: DoctorDeps = {
+      which: (command) => whichOnPath(command),
+      isWritable: dirIsWritable,
+      testModel: (model, role) => createModelClient(modelClientConfigFromStored(model, role)).testConnectivity(),
+      connectMcp: async (name, server) => {
+        const client = new MCPClient();
+        try {
+          if (server.url) await client.connectSSE(name, server.url, server.headers);
+          else await client.connect(name, server.command ?? '', server.args ?? [], server.env);
+          return { tools: client.getServerTools(name).length };
+        } finally {
+          await client.disconnectAll().catch(() => undefined);
+        }
+      },
+    };
+    const checks = await runChecks(
+      { nodeVersion: process.version, configPath, configExists: existsSync(configPath), config, configError, cwd: process.cwd() },
+      { offline: options.offline, connect: options.connect },
+      deps,
+    );
+    if (options.json) {
+      console.log(JSON.stringify({ version: packageJson.version, checks, summary: summarize(checks) }, null, 2));
+    } else {
+      console.log(chalk.bold.cyan(`\n∞ Jiva doctor (jiva-core ${packageJson.version})\n`));
+      console.log(formatChecks(checks, { ok: chalk.green, warn: chalk.yellow, fail: chalk.red, dim: chalk.gray }));
+      console.log();
+    }
+    process.exit(exitCode(checks));
+  });
+
 // Default command (interactive chat)
 program.action(async (options) => {
+  // A word that is not a command (`jiva setpu`) is a typo, not a request to
+  // start chat and run the setup wizard.
+  if (program.args.length > 0) {
+    program.error(`unknown command '${program.args[0]}'. Run 'jiva --help' to see the commands.`);
+  }
   // If no command specified, run chat with the same options
   const args = process.argv.slice(2);
   // Insert 'chat' as the command if not already present
-  const hasCommand = args.some(arg => ['chat', 'run', 'setup', 'config'].includes(arg));
+  const hasCommand = args.some(arg => ['chat', 'run', 'setup', 'config', 'doctor', 'persona', 'benchmark'].includes(arg));
   const newArgs = hasCommand ? args : ['chat', ...args];
   await program.parseAsync(['node', 'jiva', ...newArgs]);
 });
