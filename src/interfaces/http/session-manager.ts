@@ -28,7 +28,7 @@ import { SARVAM_ENDPOINT, isSarvamEndpoint } from '../../models/sarvam.js';
 import { resolveToolExecutionSettings } from '../../core/tool-scheduler.js';
 import { Message } from '../../models/base.js';
 import { PersonaManager } from '../../personas/persona-manager.js';
-import { getDefaultFilesystemAllowedPath } from '../../utils/platform.js';
+import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE } from '../../utils/platform.js';
 import type { IAgent } from '../../core/agent-interface.js';
 import type { AgentConfig } from './agent-config.js';
 
@@ -357,7 +357,7 @@ export class SessionManager extends EventEmitter {
         if (mcpEnabled && filesystemEnabled) {
           baseMcpServers.filesystem = {
             command: 'npx',
-            args: ['--no', '@modelcontextprotocol/server-filesystem', ...allowedPaths],
+            args: ['-y', FILESYSTEM_MCP_PACKAGE, ...allowedPaths],
             enabled: true,
           };
           logger.info(`[SessionManager] Filesystem MCP paths: ${allowedPaths.join(', ')}`);

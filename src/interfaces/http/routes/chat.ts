@@ -6,7 +6,7 @@ import { Express, Request, Response } from 'express';
 import { SessionManager } from '../session-manager.js';
 import { validateAgentConfig } from '../agent-config.js';
 import { logger } from '../../../utils/logger.js';
-import { getDefaultFilesystemAllowedPath } from '../../../utils/platform.js';
+import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE } from '../../../utils/platform.js';
 
 export function setupChatRoutes(app: Express, sessionManager: SessionManager): void {
   /**
@@ -258,7 +258,7 @@ export function setupChatRoutes(app: Express, sessionManager: SessionManager): v
       const evalMcpServers: Record<string, any> = {
         filesystem: {
           command: 'npx',
-          args: ['--no', '@modelcontextprotocol/server-filesystem', ...allowedPaths],
+          args: ['-y', FILESYSTEM_MCP_PACKAGE, ...allowedPaths],
           enabled: true,
         },
       };
