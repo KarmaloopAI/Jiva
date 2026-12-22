@@ -438,9 +438,14 @@ addSessionOptions(
   program
     .command('run')
     .description('Run Jiva with a single prompt')
-    .argument('<prompt>', 'Prompt to execute'),
-).action(async (prompt: string, options: SessionOptions) => {
+    .argument('<prompt>', 'Prompt to execute')
+    .option('--verbose', 'Show the progress log lines (by default run prints only the answer, warnings and errors)'),
+).action(async (prompt: string, options: SessionOptions & { verbose?: boolean }) => {
   try {
+    // The answer is the output of `run`; the progress log is opt-in. The resume hint
+    // below stays unless -q was given explicitly.
+    const askedForQuiet = !!options.quiet;
+    options.quiet = askedForQuiet || !options.verbose;
     const { agent, harness, planMode } = await createSession(options, { interactive: false });
 
     let message: string | null = prompt;
@@ -470,7 +475,7 @@ addSessionOptions(
     await endSession(agent, harness);
 
     const next = resumeCommand(agent, options, 'run');
-    if (next && !options.quiet) {
+    if (next && !askedForQuiet) {
       console.log(chalk.gray('\nTo continue this conversation, run: ') + chalk.cyan(next) + '\n');
     }
 
