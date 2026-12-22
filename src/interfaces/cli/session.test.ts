@@ -123,10 +123,10 @@ test('resumeCommand says nothing when no conversation has been saved', () => {
 
 test('chat and run parse the same session options', () => {
   const argv = ['--resume', ID, '--continue', '--model', 'm1', '-c', 'cfg.json', '-w', '/tmp', '--max-iterations', '7', '--code', '--no-lsp',
-    '--add-dir', '/data/a', '--add-dir', '/data/b', '--mcp', 'browser', '--plan', '--harness', 'evaluator', '--max-tool-calls', '9', '--condensing-threshold', '12', '--debug'];
+    '--add-dir', '/data/a', '--add-dir', '/data/b', '--mcp', 'browser', '--plan', '--harness', 'evaluator', '--max-tool-calls', '9', '--condensing-threshold', '12', '--quiet', '--debug'];
   const expected = {
     resume: ID, continue: true, model: 'm1', config: 'cfg.json', workspace: '/tmp', maxIterations: 7, code: true, lsp: false,
-    addDir: ['/data/a', '/data/b'], mcp: 'browser', plan: true, harness: 'evaluator', maxToolCalls: 9, condensingThreshold: 12, debug: true,
+    addDir: ['/data/a', '/data/b'], mcp: 'browser', quiet: true, plan: true, harness: 'evaluator', maxToolCalls: 9, condensingThreshold: 12, debug: true,
   };
 
   const chat = addSessionOptions(new Command('chat').exitOverride());

@@ -469,7 +469,7 @@ addSessionOptions(
     await endSession(agent, harness);
 
     const next = resumeCommand(agent, options, 'run');
-    if (next) {
+    if (next && !options.quiet) {
       console.log(chalk.gray('\nTo continue this conversation, run: ') + chalk.cyan(next) + '\n');
     }
 
