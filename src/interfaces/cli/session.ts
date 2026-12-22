@@ -32,7 +32,7 @@ import type { SavedConversation } from '../../storage/types.js';
 // values, which tsx (the test runner) cannot load.
 import { createLocalProvider } from '../../storage/factory.js';
 import { logger, LogLevel } from '../../utils/logger.js';
-import { getDefaultFilesystemAllowedPath } from '../../utils/platform.js';
+import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE } from '../../utils/platform.js';
 import { runSetupWizard } from './setup-wizard.js';
 
 /** Options common to `jiva chat` and `jiva run`, as commander parses them. */
@@ -301,12 +301,12 @@ function addDefaultMcpServers(mcpServers: Record<string, any>, workspaceDir: str
   if (!mcpServers['filesystem']) {
     mcpServers['filesystem'] = {
       command: 'npx',
-      args: ['-y', '@modelcontextprotocol/server-filesystem', ...allowedPaths],
+      args: ['-y', FILESYSTEM_MCP_PACKAGE, ...allowedPaths],
       enabled: true,
     };
     logger.info(`Adding default filesystem MCP server (${allowedPaths.join(', ')})`);
   } else {
-    mcpServers['filesystem'].args = ['-y', '@modelcontextprotocol/server-filesystem', ...allowedPaths];
+    mcpServers['filesystem'].args = ['-y', FILESYSTEM_MCP_PACKAGE, ...allowedPaths];
     logger.debug(`Filesystem server args set to: ${JSON.stringify(mcpServers['filesystem'].args)}`);
   }
 

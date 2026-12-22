@@ -15,6 +15,8 @@ Jiva is an autonomous AI agent for the terminal and cloud. It works with any Ope
 
 ## Installation
 
+Jiva needs Node.js 22 or newer.
+
 ```bash
 npm install -g jiva-core
 jiva setup

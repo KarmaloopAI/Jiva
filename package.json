@@ -64,7 +64,7 @@
   "dependencies": {
     "@google-cloud/storage": "^7.0.0",
     "@modelcontextprotocol/sdk": "^1.0.4",
-    "@modelcontextprotocol/server-filesystem": "^2025.11.25",
+    "@modelcontextprotocol/server-filesystem": "^2.5.0",
     "archiver": "^7.0.1",
     "chalk": "^5.3.0",
     "commander": "^12.1.0",
@@ -106,7 +106,7 @@
     }
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "overrides": {
     "glob": "^13.0.0",
