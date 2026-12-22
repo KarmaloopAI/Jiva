@@ -18,6 +18,7 @@ import { modelClientConfigFromStored } from '../../models/client-config.js';
 import { MCPClient } from '../../mcp/client.js';
 import { existsSync } from 'fs';
 import { argvWithDefaultCommand } from './argv.js';
+import { parseOutputFormat, runResultFromChat, runResultFromHarness, runResultFromError, formatRunResult, type RunResult } from './run-output.js';
 import { logger } from '../../utils/logger.js';
 import { orchestrationLogger } from '../../utils/orchestration-logger.js';
 import { readFileSync } from 'fs';
@@ -439,9 +440,16 @@ addSessionOptions(
     .command('run')
     .description('Run Jiva with a single prompt')
     .argument('<prompt>', 'Prompt to execute')
-    .option('--verbose', 'Show the progress log lines (by default run prints only the answer, warnings and errors)'),
-).action(async (prompt: string, options: SessionOptions & { verbose?: boolean }) => {
+    .option('--verbose', 'Show the progress log lines (by default run prints only the answer, warnings and errors)')
+    .option('--output-format <format>', 'text (default) or json: one JSON object on stdout with the answer, session id, tools and usage'),
+).action(async (prompt: string, options: SessionOptions & { verbose?: boolean; outputFormat?: string }) => {
+  let json = false;
+  let sessionId: string | null = null;
   try {
+    json = parseOutputFormat(options.outputFormat) === 'json';
+    // In JSON mode stdout holds only the result object: anything else the session
+    // prints (progress with --verbose, warnings) goes to stderr.
+    if (json) console.log = (...args: unknown[]) => console.error(...args);
     // The answer is the output of `run`; the progress log is opt-in. The resume hint
     // below stays unless -q was given explicitly.
     const askedForQuiet = !!options.quiet;
@@ -453,9 +461,14 @@ addSessionOptions(
       message = await planForRun(agent, prompt);
     }
 
+    let runResult: RunResult | null = null;
     if (message !== null && harness) {
       logger.info('Executing prompt (evaluator harness)...');
-      printHarnessResult(await harness.run(message));
+      const harnessResult = await harness.run(message);
+      if (json) runResult = runResultFromHarness(harnessResult, null);
+      else printHarnessResult(harnessResult);
+    } else if (message !== null && json) {
+      runResult = runResultFromChat(await agent.chat(message), null);
     } else if (message !== null) {
       logger.info('Executing prompt...');
       const response = await agent.chat(message);
@@ -474,6 +487,15 @@ addSessionOptions(
 
     await endSession(agent, harness);
 
+    if (json) {
+      // The conversation id exists once the session is saved. A plan that was not
+      // carried out is an answer-less success.
+      sessionId = agent.getConversationManager()?.getCurrentConversationId() ?? null;
+      const final = runResult ?? { ok: true, result: '', sessionId, toolsUsed: [], iterations: 0 };
+      process.stdout.write(formatRunResult({ ...final, sessionId }), () => process.exit(0));
+      return;
+    }
+
     const next = resumeCommand(agent, options, 'run');
     if (next && !askedForQuiet) {
       console.log(chalk.gray('\nTo continue this conversation, run: ') + chalk.cyan(next) + '\n');
@@ -483,6 +505,10 @@ addSessionOptions(
     // prevent the event loop from draining naturally after cleanup.
     process.exit(0);
   } catch (error) {
+    if (json) {
+      process.stdout.write(formatRunResult(runResultFromError(error, sessionId)), () => process.exit(1));
+      return;
+    }
     failSession('Execution failed', error);
   }
 });
