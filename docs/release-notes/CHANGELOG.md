@@ -2,11 +2,11 @@
 
 Consolidated release history. For full per-release details, see the individual files in this directory.
 
-## v0.3.56 — Latest
-- `--resume <id>` for `jiva chat` and `jiva run`; leaving a session prints the command that resumes it
+## v0.4.0 — Latest
+- Needs Node.js 22 or newer; `jiva run` prints only the answer unless `--verbose`
+- New: `--resume`, `--continue`, `--model`, `--add-dir`, `--quiet`, `jiva doctor`, `jiva run --output-format json`
 - `jiva run` takes every option `jiva chat` does, including `--harness` and `--plan`
-- `--config` is read the same way by both commands, models and settings included
-- Fixes: `/reset` in code mode no longer overwrites the previous conversation; `jiva chat` no longer exits silently when input ends mid-answer
+- Fixes: HTTP server filesystem start on a fresh machine; `/reset` in code mode no longer overwrites the previous conversation; dependency security updates
 
 ## v0.3.55
 - `stop()` takes effect at once: in-flight model calls, retry waits, shell process groups, MCP calls and sub-agents are cancelled
