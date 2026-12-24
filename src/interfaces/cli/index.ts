@@ -445,11 +445,12 @@ addSessionOptions(
 ).action(async (prompt: string, options: SessionOptions & { verbose?: boolean; outputFormat?: string }) => {
   let json = false;
   let sessionId: string | null = null;
+  // stdout holds only the answer (or the JSON result): progress, warnings and
+  // hints, from anywhere in the session, go to stderr.
+  const toStdout = console.log.bind(console);
+  console.log = (...args: unknown[]) => console.error(...args);
   try {
     json = parseOutputFormat(options.outputFormat) === 'json';
-    // In JSON mode stdout holds only the result object: anything else the session
-    // prints (progress with --verbose, warnings) goes to stderr.
-    if (json) console.log = (...args: unknown[]) => console.error(...args);
     // The answer is the output of `run`; the progress log is opt-in. The resume hint
     // below stays unless -q was given explicitly.
     const askedForQuiet = !!options.quiet;
@@ -466,7 +467,7 @@ addSessionOptions(
       logger.info('Executing prompt (evaluator harness)...');
       const harnessResult = await harness.run(message);
       if (json) runResult = runResultFromHarness(harnessResult, null);
-      else printHarnessResult(harnessResult);
+      else printHarnessResult(harnessResult, toStdout);
     } else if (message !== null && json) {
       runResult = runResultFromChat(await agent.chat(message), null);
     } else if (message !== null) {
@@ -474,7 +475,7 @@ addSessionOptions(
       const response = await agent.chat(message);
 
       const { formatForCLI } = await import('../../utils/markdown.js');
-      console.log('\n' + formatForCLI(response.content) + '\n');
+      toStdout('\n' + formatForCLI(response.content) + '\n');
 
       if (response.toolsUsed.length > 0) {
         logger.info(`Tools used: ${response.toolsUsed.join(', ')}`);
