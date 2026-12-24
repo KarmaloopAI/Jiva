@@ -32,7 +32,7 @@ import type { SavedConversation } from '../../storage/types.js';
 // values, which tsx (the test runner) cannot load.
 import { createLocalProvider } from '../../storage/factory.js';
 import { logger, LogLevel } from '../../utils/logger.js';
-import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE } from '../../utils/platform.js';
+import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE, SHELL_MCP_PACKAGE } from '../../utils/platform.js';
 import { runSetupWizard } from './setup-wizard.js';
 
 /** Options common to `jiva chat` and `jiva run`, as commander parses them. */
@@ -348,7 +348,7 @@ export function addDefaultMcpServers(mcpServers: Record<string, any>, workspaceD
   if (!mcpServers['mcp-shell-server']) {
     mcpServers['mcp-shell-server'] = {
       command: 'npx',
-      args: ['-y', '@mkusaka/mcp-shell-server'],
+      args: ['-y', SHELL_MCP_PACKAGE],
       enabled: true,
     };
     logger.info('Adding default mcp-shell-server MCP server');
