@@ -16,17 +16,24 @@ import { MCPError } from '../utils/errors.js';
 import { AbortedError, currentAbortSignal, linkedController, throwIfAborted } from '../core/abort.js';
 import { logger } from '../utils/logger.js';
 import { Tool } from '../models/base.js';
-import { mcpServerCwd } from './server-cwd.js';
+import { mcpServerCwd, shellCallArgs, takesWorkspace } from './server-cwd.js';
 
 export interface MCPServerConnection {
   name: string;
   client: Client;
   transport: StdioClientTransport | SSEClientTransport;
   tools: Tool[];
+  takesWorkspace?: boolean;
 }
 
 export class MCPClient {
   private connections: Map<string, MCPServerConnection> = new Map();
+  private workspace?: string;
+
+  /** The folder shell commands run in when a call does not name one. */
+  setWorkspace(dir: string): void {
+    this.workspace = dir;
+  }
 
   /**
    * Connect to an MCP server (stdio-based)
@@ -59,6 +66,7 @@ export class MCPClient {
       (transport.stderr as import('stream').Readable | null)?.resume();
 
       await this.connectWithTransport(name, transport);
+      this.connections.get(name)!.takesWorkspace = takesWorkspace(args);
     } catch (error) {
       throw new MCPError(
         `Failed to connect to MCP server '${name}': ${error instanceof Error ? error.message : String(error)}`,
@@ -231,7 +239,10 @@ export class MCPClient {
       const result = await connection.client.callTool(
         {
           name: actualToolName,
-          arguments: args,
+          arguments:
+            this.workspace && connection.takesWorkspace && actualToolName === 'shell_exec'
+              ? shellCallArgs(args, this.workspace)
+              : args,
         },
         undefined,
         { signal: request.signal },
