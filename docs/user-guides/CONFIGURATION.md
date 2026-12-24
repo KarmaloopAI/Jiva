@@ -7,8 +7,10 @@ Jiva supports any OpenAI-compatible API provider including Krutrim, Groq, Sarvam
 ## Configuration Location
 
 Your configuration is stored at:
-- macOS/Linux: `~/.config/jiva-nodejs/config.json`
-- Windows: `%APPDATA%\jiva-nodejs\config.json`
+- macOS/Linux: `~/.jiva/config.json`
+- Windows: `%USERPROFILE%\.jiva\config.json`
+
+Older installs kept it under `jiva-nodejs` (for example `~/Library/Preferences/jiva-nodejs` on macOS); Jiva moves it the first time it runs.
 
 You can view the exact path and current configuration with:
 ```bash
@@ -19,7 +21,7 @@ This displays:
 ```
 ∞ Jiva Configuration
 
-Configuration source: /Users/username/.config/jiva-nodejs/config.json
+Configuration source: /Users/username/.jiva/config.json
 
 Reasoning Model:
   Endpoint: https://api.groq.com/openai/v1/chat/completions
@@ -181,7 +183,7 @@ Routes to many upstream providers; rank them per model with the `openrouter` blo
 
 ### Sarvam
 
-One endpoint serves Sarvam's own models and the Token Factory open models. Leave the reply budget, rate limit and vision settings out: Jiva fills them in per model.
+One endpoint serves Sarvam's own models and the Token Factory open models. Leave the reply budget, rate limit and vision settings out: Jiva fills them in per model. Full per-model table, pricing and retry behaviour are in the [Sarvam guide](SARVAM.md).
 
 ```json
 {
@@ -273,7 +275,8 @@ No `multimodal` block is needed: pick a model that reads images. Limits, prices 
 
 ## MCP Servers Configuration
 
-Jiva uses the Model Context Protocol (MCP) for tool integration.
+Jiva uses the Model Context Protocol (MCP) for tool integration. A full guide to servers in both
+execution modes, scheduling and troubleshooting lives in [MCP Servers](MCP_SERVERS.md).
 
 ### Default Servers
 
@@ -515,6 +518,8 @@ jiva run "analyze this code" --config ./config/production.json
 # Works with all options
 jiva chat --config ./team-config.json --workspace ./src --directive ./jiva-directive.md
 ```
+
+`jiva chat` and `jiva run` read the file the same way: its `models` and `mcpServers`, and its `codeMode`, `compaction`, `toolExecution` and `debug` settings when it has them. Sections the file leaves out come from the default configuration (`~/.jiva/config.json`). When a session started with `--config` ends, the command it prints for resuming the conversation repeats `--config`.
 
 ### Config File Format
 

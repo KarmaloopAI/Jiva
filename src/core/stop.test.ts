@@ -257,9 +257,10 @@ test('stop ends a command that ignores SIGTERM', posixOnly, async () => {
 
 test('a timed-out command takes its children with it', posixOnly, async () => {
   const pidFile = path.join(tmp, 'timeout.pid');
-  const running = BashTool.execute({ command: nested(pidFile), timeout_ms: 400 }, toolContext());
+  // Long enough for the shell to start the grandchild on a loaded machine.
+  const running = BashTool.execute({ command: nested(pidFile), timeout_ms: 3000 }, toolContext());
   const pid = await pidFrom(pidFile);
-  assert.match(await promptly(running, 'bash', 3000), /timed out/);
+  assert.match(await promptly(running, 'bash', 6000), /timed out/);
   await until(() => !alive(pid), 'the grandchild to die', 1000);
 });
 

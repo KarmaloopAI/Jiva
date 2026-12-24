@@ -2,7 +2,13 @@
 
 Consolidated release history. For full per-release details, see the individual files in this directory.
 
-## v0.3.55 — Latest
+## v0.4.0 — Latest
+- Needs Node.js 22 or newer; `jiva run` prints only the answer unless `--verbose`
+- New: `--resume`, `--continue`, `--model`, `--add-dir`, `--quiet`, `jiva doctor`, `jiva run --output-format json`
+- `jiva run` takes every option `jiva chat` does, including `--harness` and `--plan`
+- Fixes: HTTP server filesystem start on a fresh machine; `/reset` in code mode no longer overwrites the previous conversation; dependency security updates
+
+## v0.3.55
 - `stop()` takes effect at once: in-flight model calls, retry waits, shell process groups, MCP calls and sub-agents are cancelled
 - `ask_user` tool for hosts that can show the user a question
 - Sarvam: v2 API, per-model limits for the Token Factory models, cost tracked in rupees

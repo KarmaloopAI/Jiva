@@ -3,6 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/jiva-core.svg)](https://www.npmjs.com/package/jiva-core)
 [![License](https://img.shields.io/github/license/KarmaloopAI/Jiva.svg)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/KarmaloopAI/Jiva.svg?style=social&label=Star)](https://github.com/KarmaloopAI/Jiva)
+[![Emerging in Awesome AI Agents](https://img.shields.io/badge/Emerging_in-Awesome_AI_Agents-0969da)](https://github.com/NipunaRanasinghe/awesome-ai-agents/blob/main/EMERGING.md)
 
 Jiva is an autonomous AI agent for the terminal and cloud. It works with any OpenAI-compatible model provider and supports two execution modes — a general-purpose two-agent system (Manager + Worker) for complex tasks, and a code-optimized single-loop engine with LSP integration for software engineering.
 
@@ -13,6 +14,8 @@ Jiva is an autonomous AI agent for the terminal and cloud. It works with any Ope
 ---
 
 ## Installation
+
+Jiva needs Node.js 22 or newer.
 
 ```bash
 npm install -g jiva-core
@@ -54,7 +57,32 @@ jiva run "What changed in the last 5 commits?"
 
 # Single prompt in code mode
 jiva run "Add error handling to the database module" --code
+
+# Pick up where you left off in this folder
+jiva chat --continue
+
+# Try another model on the same endpoint and key, for this session only
+jiva chat --model gpt-oss-120b
+
+# Give the agent access to another folder (repeatable), e.g. data outside your home
+jiva chat --add-dir /mnt/data --add-dir ../shared-libs
+
+# Continue a saved conversation, interactively or with one more prompt
+jiva chat --resume conv-0156261b-f862-4c72-8f89-64e05c21f7a6
+jiva run --resume conv-0156261b-f862-4c72-8f89-64e05c21f7a6 "Now add tests for it"
 ```
+
+`jiva chat` and `jiva run` take the same options (`--config`, `--workspace`, `--directive`, `--code`, `--max-iterations`, `--harness`, `--plan`, …); `jiva run --help` lists them. `jiva run` prints only the answer, warnings and errors; add `--verbose` to see the progress log (`jiva chat` shows it unless you pass `-q`). For scripts, `jiva run --output-format json "..."` prints one JSON object on stdout: `ok`, `result`, `sessionId`, `toolsUsed`, `iterations`, `usage` (and `error` when `ok` is false, with exit code 1). Anything else the run prints goes to stderr.
+
+### Resuming a conversation
+
+Every conversation is saved in `~/.jiva/conversations/` as it goes. When you leave `jiva chat` (`/exit`, Ctrl+C or Ctrl+D), and after `jiva run` answers, Jiva prints the command that continues it:
+
+```
+To resume this conversation, run: jiva chat --resume conv-0156261b-f862-4c72-8f89-64e05c21f7a6
+```
+
+`--resume` takes the id, the file name (`conv-<uuid>.json`), a path to that file, or the bare uuid. The saved conversation decides the mode (a code-mode conversation resumes in code mode without `--code`) and the workspace (its own, if the folder still exists). Other options are not remembered: pass `--no-lsp`, `--mcp` and the like again. Inside a session, `/list` shows saved conversations and `/load` switches to one.
 
 ### REPL commands
 
@@ -162,9 +190,14 @@ jiva config
 
 # View current configuration and file path
 jiva config --show
+
+# Check that everything a first run needs is in place
+jiva doctor
 ```
 
-Configuration is stored at `~/.config/jiva-nodejs/config.json` (Linux/macOS) or `%APPDATA%\jiva-nodejs\config.json` (Windows).
+`jiva doctor` checks the Node.js version, the config file, each model's API key and connection, the MCP servers' commands and the workspace, and says what to fix. `--offline` skips the model call, `--connect` also starts each MCP server and counts its tools, and `--json` prints the result for scripts. It exits 1 if anything failed.
+
+Configuration is stored at `~/.jiva/config.json` (`%USERPROFILE%\.jiva\config.json` on Windows). Older installs kept it under `jiva-nodejs`; Jiva moves it the first time it runs.
 
 ### Provider examples
 

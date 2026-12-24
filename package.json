@@ -1,13 +1,17 @@
 {
   "name": "jiva-core",
-  "version": "0.3.55",
-  "description": "Versatile autonomous AI agent with three-agent architecture (Manager, Worker, Client) powered by gpt-oss-120b. Adaptive validation, full MCP support, and intelligent quality control.",
+  "version": "0.4.0",
+  "description": "Open source autonomous AI agent for your terminal, built to work with any model. Plans and executes tasks with a Manager + Worker architecture, full MCP support, Sarvam and other Indian models, and a code mode with LSP integration for software engineering.",
   "main": "dist/index.js",
   "bin": {
     "jiva": "dist/interfaces/cli/index.js"
   },
   "files": [
     "dist/",
+    "!dist/**/*.test.js",
+    "!dist/**/*.test.js.map",
+    "!dist/**/*.test.d.ts",
+    "!dist/**/*.test.d.ts.map",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"
@@ -41,7 +45,15 @@
     "krutrim",
     "harmony",
     "conversation",
-    "tool-calling"
+    "tool-calling",
+    "sarvam",
+    "sarvam-105b",
+    "ai-agent",
+    "coding-agent",
+    "open-source",
+    "openai-compatible",
+    "typescript",
+    "developer-tools"
   ],
   "author": "Abi Chatterjee <abi@karmaloop.ai>",
   "license": "MIT",
@@ -54,9 +66,9 @@
   },
   "homepage": "https://github.com/KarmaloopAI/Jiva#readme",
   "dependencies": {
-    "@google-cloud/storage": "^7.0.0",
+    "@google-cloud/storage": "^9.1.0",
     "@modelcontextprotocol/sdk": "^1.0.4",
-    "@modelcontextprotocol/server-filesystem": "^2025.11.25",
+    "@modelcontextprotocol/server-filesystem": "^2.5.0",
     "archiver": "^7.0.1",
     "chalk": "^5.3.0",
     "commander": "^12.1.0",
@@ -74,7 +86,7 @@
     "vscode-languageserver-types": "^3.17.5",
     "ws": "^8.16.0",
     "yaml": "^2.6.1",
-    "zod": "^3.24.1"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/archiver": "^6.0.2",
@@ -98,7 +110,7 @@
     }
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "overrides": {
     "glob": "^13.0.0",

@@ -24,12 +24,19 @@ const longMsg = 'Please refactor the payment module so that retries are idempote
 
 test('saving never waits for LLM title generation; title is patched in afterwards', async () => {
   const { provider, convs } = memoryStorage();
-  const cm = new ConversationManager(provider, slowTitleOrchestrator(150, 'Idempotent Payment Retries'));
-  const start = Date.now();
+  let releaseTitle!: () => void;
+  const gate = new Promise<void>((r) => (releaseTitle = r));
+  const cm = new ConversationManager(provider, {
+    async chat() {
+      await gate;
+      return { content: 'Idempotent Payment Retries' };
+    },
+  } as any);
+  // The title call is still blocked here, so a save that waited for it would never resolve.
   const id = await cm.saveConversation([{ role: 'user', content: longMsg }], '/ws');
-  assert.ok(Date.now() - start < 100, 'save returned before the title LLM call finished');
   assert.match(convs.get(id).metadata.title, /^Please refactor/);
 
+  releaseTitle();
   await cm.flushPendingTitles();
   assert.equal(convs.get(id).metadata.title, 'Idempotent Payment Retries');
 });

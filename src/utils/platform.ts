@@ -21,3 +21,10 @@ export function getDefaultFilesystemAllowedPath(): string {
       return '/home';
   }
 }
+
+/**
+ * The npx spec for the filesystem MCP server. Pinned to the 2.x line so a new
+ * major version cannot change behaviour under users who run it through
+ * `npx -y`. 2.x needs Node 22 or newer.
+ */
+export const FILESYSTEM_MCP_PACKAGE = '@modelcontextprotocol/server-filesystem@2';

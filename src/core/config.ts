@@ -4,7 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { ConfigurationError } from '../utils/errors.js';
-import { getDefaultFilesystemAllowedPath } from '../utils/platform.js';
+import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE } from '../utils/platform.js';
 import { OpenRouterConfigSchema } from '../models/openrouter.js';
 
 /**
@@ -73,15 +73,15 @@ export function migrateLegacyConfigIfNeeded(): string | null {
 
 // Zod schemas for validation
 // Support both stdio-based and HTTP/SSE-based MCP servers
-const MCPServerConfigSchema = z.object({
+export const MCPServerConfigSchema = z.object({
   // Stdio transport (command-based)
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
-  env: z.record(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
 
   // HTTP/SSE transport (URL-based)
   url: z.string().url().optional(),
-  headers: z.record(z.string()).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
 
   enabled: z.boolean().default(true),
   /** When true, this server is automatically included in code mode without needing --mcp */
@@ -91,7 +91,7 @@ const MCPServerConfigSchema = z.object({
   { message: "Must specify either 'command' (for stdio) or 'url' (for HTTP/SSE)" }
 );
 
-const ModelConfigSchema = z.object({
+export const ModelConfigSchema = z.object({
   name: z.string().optional(),
   endpoint: z.string().url(),
   /**
@@ -141,7 +141,7 @@ const ModelConfigSchema = z.object({
    * Extra HTTP headers sent with every request to this model's endpoint
    * (e.g. gateway/tenant headers). Never overrides Authorization/Content-Type.
    */
-  headers: z.record(z.string()).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
   /**
    * OpenRouter routing policy for this model role — ranked provider slugs,
    * fallbacks, privacy and price constraints. Only used (and only sent) when
@@ -207,7 +207,7 @@ const JivaConfigSchema = z.object({
     multimodal: ModelConfigSchema.optional(),
     toolCalling: ModelConfigSchema.optional(),
   }),
-  mcpServers: z.record(MCPServerConfigSchema).optional(),
+  mcpServers: z.record(z.string(), MCPServerConfigSchema).optional(),
   workspace: z.object({
     defaultDirectivePath: z.string().optional(),
   }).optional(),
@@ -380,7 +380,7 @@ export class ConfigManager {
       const allowedPath = getDefaultFilesystemAllowedPath();
       this.addMCPServer('filesystem', {
         command: 'npx',
-        args: ['-y', '@modelcontextprotocol/server-filesystem', allowedPath],
+        args: ['-y', FILESYSTEM_MCP_PACKAGE, allowedPath],
         enabled: true,
       });
     }
