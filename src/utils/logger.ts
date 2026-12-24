@@ -131,7 +131,8 @@ class Logger {
     
     const formattedMessage = `${chalk.gray(timestamp)} ${prefix} ${sessionPrefix}${personaPrefix}${message}`;
 
-    console.log(formattedMessage, ...args);
+    const problem = level === LogLevel.WARN || level === LogLevel.ERROR;
+    (problem ? console.error : console.log)(formattedMessage, ...args);
   }
 
   private getPrefix(level: LogLevel): string {

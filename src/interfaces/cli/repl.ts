@@ -73,49 +73,49 @@ export function approvedPlanMessage(request: string, planText: string): string {
 }
 
 /** Print what an evaluator-harness run produced: the main agent's answer, then the evaluation. */
-export function printHarnessResult(harnessResult: import('../../evaluator/types.js').HarnessResult): void {
-  console.log(chalk.bold.green('\nJiva:'));
-  console.log(formatForCLI(harnessResult.mainAgentResponse));
-  console.log(chalk.gray(`[Iterations: ${harnessResult.mainAgentIterations}]`));
+export function printHarnessResult(harnessResult: import('../../evaluator/types.js').HarnessResult, write: (...args: unknown[]) => void = console.log): void {
+  write(chalk.bold.green('\nJiva:'));
+  write(formatForCLI(harnessResult.mainAgentResponse));
+  write(chalk.gray(`[Iterations: ${harnessResult.mainAgentIterations}]`));
 
   const ev = harnessResult.evaluation;
-  console.log('');
+  write('');
   const inconclusive = !ev.passed && ev.gaps.length === 0;
   if (ev.passed) {
-    console.log(
+    write(
       chalk.bold.green('⚡ Evaluation: ') +
       chalk.green(`✓ Passed`) +
       chalk.gray(` — ${ev.nudgesSent} nudge(s), ${ev.cyclesRan} cycle(s)`),
     );
   } else if (inconclusive) {
-    console.log(
+    write(
       chalk.bold.yellow('⚡ Evaluation: ') +
       chalk.yellow(`~ Inconclusive`) +
       chalk.gray(` after ${ev.cyclesRan} cycle(s), ${ev.nudgesSent} nudge(s)`),
     );
   } else {
-    console.log(
+    write(
       chalk.bold.magenta('⚡ Evaluation: ') +
       chalk.red(`✗ ${ev.gaps.length} gap(s) remain`) +
       chalk.gray(` after ${ev.cyclesRan} cycle(s), ${ev.nudgesSent} nudge(s)`),
     );
     for (const gap of ev.gaps) {
-      console.log(chalk.red(`  • ${gap}`));
+      write(chalk.red(`  • ${gap}`));
     }
   }
   if (ev.summary) {
-    console.log(chalk.gray(`  ${ev.summary}`));
+    write(chalk.gray(`  ${ev.summary}`));
   }
 
   if (harnessResult.mainAgentTokenUsage) {
     const mtu = harnessResult.mainAgentTokenUsage;
-    console.log(chalk.gray(`  Main tokens: ${k(mtu.promptTokens)}p / ${k(mtu.completionTokens)}c = ${k(mtu.totalTokens)} total`));
+    write(chalk.gray(`  Main tokens: ${k(mtu.promptTokens)}p / ${k(mtu.completionTokens)}c = ${k(mtu.totalTokens)} total`));
   }
   if (harnessResult.evaluatorTokenUsage) {
     const etu = harnessResult.evaluatorTokenUsage;
-    console.log(chalk.gray(`  Eval tokens: ${k(etu.promptTokens)}p / ${k(etu.completionTokens)}c = ${k(etu.totalTokens)} total`));
+    write(chalk.gray(`  Eval tokens: ${k(etu.promptTokens)}p / ${k(etu.completionTokens)}c = ${k(etu.totalTokens)} total`));
   }
-  console.log('');
+  write('');
 }
 
 export async function startREPL(options: REPLOptions): Promise<void> {
