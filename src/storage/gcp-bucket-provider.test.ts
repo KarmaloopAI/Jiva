@@ -38,7 +38,7 @@ const meta = (name: string, data: Buffer) => ({
 });
 
 function multipartBody(raw: Buffer, contentType: string): { name: string; data: Buffer } {
-  const boundary = /boundary=(.+)$/.exec(contentType)?.[1]?.replace(/"/g, '');
+  const boundary = contentType.split('boundary=')[1]?.replace(/"/g, '');
   assert.ok(boundary, 'multipart boundary');
   const parts = raw.toString('latin1').split(`--${boundary}`).filter(p => p.trim() && p.trim() !== '--');
   const split = (p: string) => {
