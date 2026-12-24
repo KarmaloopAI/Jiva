@@ -28,3 +28,6 @@ export function getDefaultFilesystemAllowedPath(): string {
  * `npx -y`. 2.x needs Node 22 or newer.
  */
 export const FILESYSTEM_MCP_PACKAGE = '@modelcontextprotocol/server-filesystem@2';
+
+/** The default shell MCP server, pinned so a new publish cannot change what `npx -y` runs. */
+export const SHELL_MCP_PACKAGE = '@mkusaka/mcp-shell-server@0.1.1';

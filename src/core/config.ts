@@ -4,7 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { ConfigurationError } from '../utils/errors.js';
-import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE } from '../utils/platform.js';
+import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE, SHELL_MCP_PACKAGE } from '../utils/platform.js';
 import { OpenRouterConfigSchema } from '../models/openrouter.js';
 
 /**
@@ -389,7 +389,7 @@ export class ConfigManager {
     if (!servers['mcp-shell-server']) {
       this.addMCPServer('mcp-shell-server', {
         command: 'npx',
-        args: ['-y', '@mkusaka/mcp-shell-server'],
+        args: ['-y', SHELL_MCP_PACKAGE],
         enabled: true,
       });
     }

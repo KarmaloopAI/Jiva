@@ -16,6 +16,7 @@ import { MCPError } from '../utils/errors.js';
 import { AbortedError, currentAbortSignal, linkedController, throwIfAborted } from '../core/abort.js';
 import { logger } from '../utils/logger.js';
 import { Tool } from '../models/base.js';
+import { mcpServerCwd } from './server-cwd.js';
 
 export interface MCPServerConnection {
   name: string;
@@ -45,6 +46,7 @@ export class MCPClient {
       const transport = new StdioClientTransport({
         command,
         args,
+        cwd: mcpServerCwd(args),
         // Merge process.env so spawned MCP servers inherit PATH and system vars.
         // Passing `env || {}` would strip PATH entirely, causing npx/uvx to fail.
         env: { ...Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== undefined)) as Record<string, string>, ...(env || {}) },
