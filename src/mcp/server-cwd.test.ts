@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mcpServerCwd, shellCallArgs, takesWorkspace } from './server-cwd.js';
@@ -48,7 +49,44 @@ test('shell commands default to the workspace', () => {
   assert.equal(shellCallArgs({ command: 'ls', workingDir: home }, project, home).workingDir, home);
 });
 
-test('a workspace outside $HOME is left to the server', () => {
-  const call = { command: 'ls' };
-  assert.equal(shellCallArgs(call, resolve('/srv/project'), resolve('/home/me')), call);
+test('a workspace outside $HOME is entered by the command', () => {
+  const home = resolve('/home/me');
+  const project = resolve('/srv/project');
+  assert.deepEqual(shellCallArgs({ command: 'ls' }, project, home, 'linux'), {
+    command: `cd '${project}' || exit 1\nls`,
+  });
+  assert.deepEqual(shellCallArgs({ command: 'ls', workingDir: 'src' }, project, home, 'linux'), {
+    command: `cd '${join(project, 'src')}' || exit 1\nls`,
+  });
+});
+
+test('outside $HOME, only folders in the workspace are entered', () => {
+  const home = resolve('/home/me');
+  const project = resolve('/srv/project');
+  const elsewhere = shellCallArgs({ command: 'ls', workingDir: '/etc' }, project, home, 'linux');
+  assert.deepEqual(elsewhere, { command: 'ls', workingDir: resolve('/etc') });
+  assert.equal(shellCallArgs({ command: 'ls', workingDir: home }, project, home, 'linux').workingDir, home);
+});
+
+test('on Windows a workspace outside the home folder is left to the server', () => {
+  const call = { command: 'dir' };
+  assert.equal(shellCallArgs(call, resolve('/srv/project'), resolve('/home/me'), 'win32'), call);
+});
+
+test('the added cd reaches a folder with quotes and spaces, and keeps the exit status', { skip: process.platform === 'win32' }, () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "jiva it's $HOME `x` ")));
+  try {
+    const run = (command: string) =>
+      spawnSync('/bin/sh', ['-c', shellCallArgs({ command }, dir, join(dir, 'home'), 'linux').command], {
+        encoding: 'utf8',
+      });
+    assert.equal(run('pwd -P # a comment').stdout.trim(), dir);
+    assert.equal(run('false').status, 1);
+    rmSync(dir, { recursive: true, force: true });
+    const gone = run('echo ran');
+    assert.notEqual(gone.status, 0);
+    assert.equal(gone.stdout, '');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

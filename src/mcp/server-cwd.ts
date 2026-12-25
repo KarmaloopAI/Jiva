@@ -25,18 +25,32 @@ export function takesWorkspace(args: string[]): boolean {
   return args.some((arg) => SHELL_SERVER.test(arg)) && !args.some((arg) => /^(-w|--working-dir)/.test(arg));
 }
 
+// The same test the shell server applies to a workingDir against $HOME.
+function isInside(parent: string, dir: string): boolean {
+  const path = relative(parent, dir);
+  return !path.startsWith('..') && !isAbsolute(path);
+}
+
 /**
  * Arguments for a shell_exec call, so it runs in the workspace. The server runs in
- * $HOME when a call names no folder and refuses folders outside it, so a workspace
- * outside $HOME is left alone. Its -w flag is not used: the server exits on it
+ * $HOME when a call names no folder and refuses a workingDir outside it, so for a
+ * workspace elsewhere the command changes folder itself (not on Windows, where the
+ * command is left alone). The server's -w flag is not used: the server exits on it
  * when SHELL is unset.
  */
 export function shellCallArgs(
   args: Record<string, any>,
   workspace: string,
   home: string = homedir(),
+  platform: NodeJS.Platform = process.platform,
 ): Record<string, any> {
-  const fromHome = relative(home, resolve(workspace));
-  if (fromHome.startsWith('..') || isAbsolute(fromHome)) return args;
-  return { ...args, workingDir: resolve(workspace, args?.workingDir || '.') };
+  const root = resolve(workspace);
+  const target = resolve(root, args?.workingDir || '.');
+  if (isInside(home, root) || isInside(home, target)) return { ...args, workingDir: target };
+  if (platform === 'win32' || typeof args?.command !== 'string') return args;
+  // Elsewhere outside $HOME: let the server refuse it, as it would by name.
+  if (!isInside(root, target)) return { ...args, workingDir: target };
+  const { workingDir: _, ...rest } = args;
+  const quoted = `'${target.replace(/'/g, `'\\''`)}'`;
+  return { ...rest, command: `cd ${quoted} || exit 1\n${args.command}` };
 }
