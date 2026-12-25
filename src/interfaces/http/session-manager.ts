@@ -401,6 +401,8 @@ export class SessionManager extends EventEmitter {
         ? new WorkspaceManager({ workspaceDir: agentConfig.workspaceDir })
         : new WorkspaceManager(storageProvider);
       await workspace.initialize();
+      // Without one the storage-mode workspace is just the server's own folder.
+      if (agentConfig?.workspaceDir) mcpManager.getClient().setWorkspace(workspace.getWorkspaceDir());
 
       // Initialize conversation manager with sessionId as default conversation ID
       // This ensures conversations are saved with the session ID, allowing them to be
