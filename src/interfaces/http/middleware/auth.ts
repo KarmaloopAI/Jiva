@@ -10,6 +10,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { Request, Response, NextFunction } from 'express';
+import jwt from 'jsonwebtoken';
 import { logger } from '../../../utils/logger.js';
 
 export interface AuthContext {
@@ -27,6 +28,20 @@ declare global {
   }
 }
 
+/** Tenant, session and conversation ids become file and bucket paths. */
+export function isSafeId(id: unknown): id is string {
+  return typeof id === 'string' && id !== '' && id !== '.' && id !== '..' && !/[/\\\x00-\x1f]/.test(id);
+}
+
+function checkContext(context: AuthContext): AuthContext {
+  const tenantId: unknown = typeof context.tenantId === 'number' ? String(context.tenantId) : context.tenantId;
+  const sessionId: unknown = typeof context.sessionId === 'number' ? String(context.sessionId) : context.sessionId;
+  if (!isSafeId(tenantId) || !isSafeId(sessionId)) {
+    throw new Error('Invalid tenant or session id');
+  }
+  return { ...context, tenantId, sessionId };
+}
+
 /**
  * Extract and verify JWT token
  */
@@ -35,12 +50,12 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
     // Development mode or auth disabled bypass
     if (process.env.AUTH_DISABLED === 'true') {
       logger.debug('[Auth] Auth disabled - bypassing authentication');
-      req.auth = {
+      req.auth = checkContext({
         tenantId: req.headers['x-tenant-id'] as string || 'dev-tenant',
         sessionId: req.headers['x-session-id'] as string || generateSessionId(),
         userId: 'dev-user',
         email: 'dev@jiva.local',
-      };
+      });
       next();
       return;
     }
@@ -70,7 +85,7 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
     }
 
     // Attach to request
-    req.auth = authContext;
+    req.auth = checkContext(authContext);
     next();
 
   } catch (error) {
@@ -86,38 +101,32 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
  * Verify Firebase ID token
  */
 async function verifyFirebaseToken(token: string): Promise<AuthContext> {
-  // This would use firebase-admin SDK in production
-  // For now, implement basic JWT parsing
-  
+  let app: any;
+  let auth: any;
   try {
-    // Dynamic import to keep firebase-admin optional
+    // Dynamic imports keep firebase-admin optional
     // @ts-expect-error - firebase-admin is an optional peer dependency
-    const admin = await import('firebase-admin');
-    
-    if (!admin.apps.length) {
-      // Initialize Firebase Admin if not already done
-      const serviceAccount = process.env.FIREBASE_SERVICE_ACCOUNT 
-        ? JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)
-        : undefined;
-      
-      admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
-      });
-    }
-
-    const decodedToken = await admin.auth().verifyIdToken(token);
-    
-    return {
-      tenantId: decodedToken.uid, // Use Firebase UID as tenantId
-      sessionId: decodedToken.session_id || generateSessionId(),
-      userId: decodedToken.uid,
-      email: decodedToken.email,
-    };
-  } catch (error) {
-    logger.debug('[Auth] Firebase Admin not available, falling back to basic parsing');
-    // Fallback: parse JWT without verification (dev only)
-    return parseTokenBasic(token);
+    app = await import('firebase-admin/app');
+    // @ts-expect-error - firebase-admin is an optional peer dependency
+    auth = await import('firebase-admin/auth');
+  } catch {
+    throw new Error('AUTH_STRATEGY=firebase needs the firebase-admin package installed');
   }
+
+  if (!app.getApps().length) {
+    // Without a service account, Application Default Credentials are used
+    const serviceAccount = process.env.FIREBASE_SERVICE_ACCOUNT;
+    app.initializeApp(serviceAccount ? { credential: app.cert(JSON.parse(serviceAccount)) } : undefined);
+  }
+
+  const decodedToken = await auth.getAuth().verifyIdToken(token);
+
+  return {
+    tenantId: decodedToken.uid, // Use Firebase UID as tenantId
+    sessionId: decodedToken.session_id || generateSessionId(),
+    userId: decodedToken.uid,
+    email: decodedToken.email,
+  };
 }
 
 /**
@@ -125,55 +134,22 @@ async function verifyFirebaseToken(token: string): Promise<AuthContext> {
  */
 async function verifyCustomToken(token: string): Promise<AuthContext> {
   const secret = process.env.JWT_SECRET;
-  
+
   if (!secret) {
     throw new Error('JWT_SECRET not configured');
   }
 
-  try {
-    // Use jsonwebtoken library
-    const jwt = await import('jsonwebtoken');
-    const decoded = jwt.verify(token, secret) as any;
+  const decoded = jwt.verify(token, secret) as any;
 
-    if (!decoded.tenantId && !decoded.sub) {
-      throw new Error('Token missing tenantId/sub claim');
-    }
-
-    return {
-      tenantId: decoded.tenantId || decoded.sub,
-      sessionId: decoded.sessionId || decoded.session_id || generateSessionId(),
-      userId: decoded.userId || decoded.sub,
-      email: decoded.email,
-    };
-  } catch (error) {
-    logger.debug('[Auth] jsonwebtoken not available, falling back to basic parsing');
-    // Fallback: parse JWT without verification (dev only)
-    return parseTokenBasic(token);
-  }
-}
-
-/**
- * Parse JWT token without verification (dev/fallback only)
- */
-function parseTokenBasic(token: string): AuthContext {
-  const parts = token.split('.');
-  if (parts.length !== 3) {
-    throw new Error('Invalid JWT format');
-  }
-
-  const payload = JSON.parse(Buffer.from(parts[1], 'base64').toString());
-
-  if (!payload.tenantId && !payload.sub) {
+  if (!decoded.tenantId && !decoded.sub) {
     throw new Error('Token missing tenantId/sub claim');
   }
 
-  logger.warn('[Auth] Using unverified token parsing - DEVELOPMENT ONLY');
-
   return {
-    tenantId: payload.tenantId || payload.sub || 'unknown',
-    sessionId: payload.sessionId || payload.session_id || generateSessionId(),
-    userId: payload.userId || payload.sub || 'unknown',
-    email: payload.email,
+    tenantId: decoded.tenantId || decoded.sub,
+    sessionId: decoded.sessionId || decoded.session_id || generateSessionId(),
+    userId: decoded.userId || decoded.sub,
+    email: decoded.email,
   };
 }
 
@@ -197,12 +173,12 @@ export async function extractAuthFromWebSocket(request: any): Promise<AuthContex
 
   // Development mode
   if (process.env.NODE_ENV === 'development' && process.env.AUTH_DISABLED === 'true') {
-    return {
+    return checkContext({
       tenantId: url.searchParams.get('tenantId') || 'dev-tenant',
       sessionId: url.searchParams.get('sessionId') || generateSessionId(),
       userId: 'dev-user',
       email: 'dev@jiva.local',
-    };
+    });
   }
 
   // Verify token
@@ -210,9 +186,9 @@ export async function extractAuthFromWebSocket(request: any): Promise<AuthContex
   
   switch (authStrategy) {
     case 'firebase':
-      return await verifyFirebaseToken(token);
+      return checkContext(await verifyFirebaseToken(token));
     case 'custom':
-      return await verifyCustomToken(token);
+      return checkContext(await verifyCustomToken(token));
     default:
       throw new Error(`Unknown auth strategy: ${authStrategy}`);
   }
