@@ -72,6 +72,15 @@ jiva chat --resume conv-0156261b-f862-4c72-8f89-64e05c21f7a6
 jiva run --resume conv-0156261b-f862-4c72-8f89-64e05c21f7a6 "Now add tests for it"
 ```
 
+`jiva run` also takes input on stdin and sends it with the prompt:
+
+```bash
+git diff | jiva run "Review this change"
+jiva run "Summarise the errors" < build.log
+```
+
+Piped input is limited to 500 KB. A script that calls `jiva run` inside a `while read` loop should add `</dev/null`, or Jiva reads the rest of the loop's input.
+
 `jiva chat` and `jiva run` take the same options (`--config`, `--workspace`, `--directive`, `--code`, `--max-iterations`, `--harness`, `--plan`, …); `jiva run --help` lists them. `jiva run` writes only the answer to stdout; warnings, errors and the resume hint go to stderr, so `jiva run "..." > answer.txt` captures just the answer. Add `--verbose` to see the progress log, also on stderr (`jiva chat` shows it unless you pass `-q`). For scripts, `jiva run --output-format json "..."` prints one JSON object on stdout: `ok`, `result`, `sessionId`, `toolsUsed`, `iterations`, `usage` (and `error` when `ok` is false, with exit code 1).
 
 ### Resuming a conversation
