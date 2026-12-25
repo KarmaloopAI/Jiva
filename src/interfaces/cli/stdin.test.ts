@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { firstByteTimeoutMs, promptWithInput, readPipedInput, stdinKind } from './stdin.js';
@@ -13,7 +13,7 @@ test('a redirected file is read, the null device is not', () => {
   const file = join(dir, 'in.txt');
   writeFileSync(file, 'x');
   const fileFd = openSync(file, 'r');
-  const nullFd = openSync(process.platform === 'win32' ? 'NUL' : '/dev/null', 'r');
+  const nullFd = openSync(devNull, 'r');
   try {
     assert.equal(stdinKind(fileFd), 'file');
     assert.equal(stdinKind(nullFd), 'none');
