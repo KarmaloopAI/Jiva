@@ -6,6 +6,7 @@ import { Express, Request, Response } from 'express';
 import { SessionManager } from '../session-manager.js';
 import { validateAgentConfig } from '../agent-config.js';
 import { logger } from '../../../utils/logger.js';
+import { isSafeId } from '../middleware/auth.js';
 import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE } from '../../../utils/platform.js';
 
 export function setupChatRoutes(app: Express, sessionManager: SessionManager): void {
@@ -217,6 +218,11 @@ export function setupChatRoutes(app: Express, sessionManager: SessionManager): v
 
       if (!message || typeof message !== 'string') {
         res.status(400).json({ error: 'message is required and must be a string' });
+        return;
+      }
+
+      if (conversationId && !isSafeId(conversationId)) {
+        res.status(400).json({ error: 'Invalid conversationId' });
         return;
       }
 

@@ -1,6 +1,6 @@
 # Multi-stage build for Jiva Cloud Run deployment
 # Stage 1: Build
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
@@ -21,7 +21,7 @@ COPY scripts ./scripts
 RUN npm run build
 
 # Stage 2: Production
-FROM node:20-alpine
+FROM node:22-alpine
 
 WORKDIR /app
 
@@ -32,7 +32,10 @@ RUN apk add --no-cache dumb-init bash
 COPY package*.json ./
 
 # Install production dependencies only (skip postinstall/playwright)
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+RUN npm ci --omit=dev --ignore-scripts
+# firebase-admin (for AUTH_STRATEGY=firebase) is an optional peer, which npm skips unless the peer entry is removed
+RUN npm pkg delete peerDependencies peerDependenciesMeta && \
+    npm install --no-save --omit=dev --ignore-scripts 'firebase-admin@^13' && npm cache clean --force
 
 # Pre-install MCP servers globally so they don't need to be downloaded per-session
 RUN npm install -g @modelcontextprotocol/server-filesystem
