@@ -32,7 +32,7 @@ import type { SavedConversation } from '../../storage/types.js';
 // values, which tsx (the test runner) cannot load.
 import { createLocalProvider } from '../../storage/factory.js';
 import { logger, LogLevel } from '../../utils/logger.js';
-import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE } from '../../utils/platform.js';
+import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE, SHELL_MCP_PACKAGE } from '../../utils/platform.js';
 import { runSetupWizard } from './setup-wizard.js';
 
 /** Options common to `jiva chat` and `jiva run`, as commander parses them. */
@@ -348,7 +348,7 @@ export function addDefaultMcpServers(mcpServers: Record<string, any>, workspaceD
   if (!mcpServers['mcp-shell-server']) {
     mcpServers['mcp-shell-server'] = {
       command: 'npx',
-      args: ['-y', '@mkusaka/mcp-shell-server'],
+      args: ['-y', SHELL_MCP_PACKAGE],
       enabled: true,
     };
     logger.info('Adding default mcp-shell-server MCP server');
@@ -359,9 +359,11 @@ export function addDefaultMcpServers(mcpServers: Record<string, any>, workspaceD
 async function startMcpServersForMode(
   mcpServers: Record<string, any>,
   useCodeMode: boolean,
+  workspaceDir: string,
   mcpOption?: string,
 ): Promise<MCPServerManager> {
   const mcpManager = new MCPServerManager();
+  mcpManager.getClient().setWorkspace(resolve(workspaceDir));
   const wanted = useCodeMode
     ? Object.fromEntries(
         Object.entries(mcpServers).filter(([name]) => resolveCodeModeMcpNames(mcpServers, mcpOption).includes(name)),
@@ -481,7 +483,7 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   // Decide the mode BEFORE starting MCP servers: code mode only needs the
   // servers it actually exposes, so it doesn't pay for `npx` startups of
   // servers it never uses.
-  const mcpManager = await startMcpServersForMode(mcpServers, useCodeMode, options.mcp);
+  const mcpManager = await startMcpServersForMode(mcpServers, useCodeMode, workspaceDir, options.mcp);
 
   const workspace = new WorkspaceManager({ workspaceDir, directivePath: options.directive });
   await workspace.initialize();

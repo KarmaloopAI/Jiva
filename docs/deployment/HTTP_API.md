@@ -21,6 +21,8 @@ All `/api` routes require one of:
 | JWT | `Authorization: Bearer <jwt>` |
 | Auth-disabled (dev/Cloud Run with `AUTH_DISABLED=true`) | `x-tenant-id: <tenant>` (used as tenantId directly) |
 
+Tokens are always verified. `AUTH_STRATEGY=custom` (default) checks the signature and expiry against `JWT_SECRET`. `AUTH_STRATEGY=firebase` verifies Firebase ID tokens and needs the `firebase-admin` package installed next to `jiva-core` (the Dockerfile installs it). Tenant, session and conversation ids may not contain `/` or `\`, and may not be `.` or `..`.
+
 Every authenticated request carries an implicit **session identity** — `tenantId` (from auth) and `sessionId` (from header or auto-generated). Sessions are isolated per `tenantId:sessionId` pair.
 
 Optional session header: `x-session-id: <your-session-id>` (auto-generated UUID if omitted).
