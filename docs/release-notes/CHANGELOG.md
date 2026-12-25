@@ -2,7 +2,11 @@
 
 Consolidated release history. For full per-release details, see the individual files in this directory.
 
-## v0.4.0 — Latest
+## v0.4.1 — Latest
+- Security: the HTTP server now verifies every token; earlier versions did not. Upgrade if you run it
+- CLI shell commands start in the workspace; `jiva run` keeps stdout for the answer; `mcp-shell.log` moved to `~/.jiva/logs`
+
+## v0.4.0
 - Needs Node.js 22 or newer; `jiva run` prints only the answer unless `--verbose`
 - New: `--resume`, `--continue`, `--model`, `--add-dir`, `--quiet`, `jiva doctor`, `jiva run --output-format json`
 - `jiva run` takes every option `jiva chat` does, including `--harness` and `--plan`
