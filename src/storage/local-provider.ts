@@ -87,21 +87,22 @@ export class LocalStorageProvider extends StorageProvider {
   // Configuration
   // ─────────────────────────────────────────────────────────────
 
+  private configPath(): string {
+    return path.join(this.basePath, 'config.json');
+  }
+
+  /** Throws on a file that cannot be read or parsed, so that it is not overwritten. */
+  private async readConfigFile(): Promise<Record<string, any>> {
+    if (!existsSync(this.configPath())) return {};
+    return JSON.parse(await fs.readFile(this.configPath(), 'utf-8'));
+  }
+
   private async loadConfigCache(): Promise<void> {
-    const configPath = path.join(this.basePath, 'config.json');
     try {
-      if (existsSync(configPath)) {
-        const content = await fs.readFile(configPath, 'utf-8');
-        this.configCache = JSON.parse(content);
-      }
+      this.configCache = await this.readConfigFile();
     } catch (error) {
       this.configCache = {};
     }
-  }
-
-  private async saveConfigCache(): Promise<void> {
-    const configPath = path.join(this.basePath, 'config.json');
-    await fs.writeFile(configPath, JSON.stringify(this.configCache, null, 2));
   }
 
   async getConfig<T>(key: string): Promise<T | undefined> {
@@ -109,8 +110,10 @@ export class LocalStorageProvider extends StorageProvider {
   }
 
   async setConfig<T>(key: string, value: T): Promise<void> {
-    this.configCache[key] = value;
-    await this.saveConfigCache();
+    // config.json is shared with the CLI and this instance may never have read it,
+    // so change one key of what is on disk rather than writing the cache over it.
+    this.configCache = { ...(await this.readConfigFile()), [key]: value };
+    await fs.writeFile(this.configPath(), JSON.stringify(this.configCache, null, 2));
   }
 
   async getAllConfig(): Promise<Record<string, any>> {

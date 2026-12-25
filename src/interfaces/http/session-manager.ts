@@ -19,6 +19,7 @@ import { MCPServerManager } from '../../mcp/server-manager.js';
 import { WorkspaceManager } from '../../core/workspace.js';
 import { ConversationManager } from '../../core/conversation-manager.js';
 import { StorageProvider } from '../../storage/provider.js';
+import { LocalStorageProvider } from '../../storage/local-provider.js';
 import { logger } from '../../utils/logger.js';
 import { OrchestrationLogger } from '../../utils/orchestration-logger.js';
 import { createModelClient } from '../../models/model-client.js';
@@ -242,7 +243,10 @@ export class SessionManager extends EventEmitter {
           },
           multimodal: null,
         };
-        await storageProvider.setConfig('models', modelConfig);
+        // Local storage is the CLI's own config.json: these defaults must not replace its models.
+        if (!(storageProvider instanceof LocalStorageProvider)) {
+          await storageProvider.setConfig('models', modelConfig);
+        }
       }
       // Per-tenant GCS config exists → use it as-is; do NOT override with env vars.
       // To change a tenant's model, update their config.json in GCS directly.
