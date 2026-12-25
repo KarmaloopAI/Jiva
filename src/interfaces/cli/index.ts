@@ -18,6 +18,7 @@ import { modelClientConfigFromStored } from '../../models/client-config.js';
 import { MCPClient } from '../../mcp/client.js';
 import { existsSync } from 'fs';
 import { argvWithDefaultCommand } from './argv.js';
+import { stdinKind, firstByteTimeoutMs, readPipedInput, promptWithInput } from './stdin.js';
 import { parseOutputFormat, runResultFromChat, runResultFromHarness, runResultFromError, formatRunResult, type RunResult } from './run-output.js';
 import { logger } from '../../utils/logger.js';
 import { orchestrationLogger } from '../../utils/orchestration-logger.js';
@@ -439,10 +440,10 @@ addSessionOptions(
   program
     .command('run')
     .description('Run Jiva with a single prompt')
-    .argument('<prompt>', 'Prompt to execute')
+    .argument('[prompt]', 'Prompt to execute. Input piped on stdin is sent with it')
     .option('--verbose', 'Show the progress log lines (by default run prints only the answer, warnings and errors)')
     .option('--output-format <format>', 'text (default) or json: one JSON object on stdout with the answer, session id, tools and usage'),
-).action(async (prompt: string, options: SessionOptions & { verbose?: boolean; outputFormat?: string }) => {
+).action(async (argument: string | undefined, options: SessionOptions & { verbose?: boolean; outputFormat?: string }) => {
   let json = false;
   let sessionId: string | null = null;
   // stdout holds only the answer (or the JSON result): progress, warnings and
@@ -455,6 +456,11 @@ addSessionOptions(
     // below stays unless -q was given explicitly.
     const askedForQuiet = !!options.quiet;
     options.quiet = askedForQuiet || !options.verbose;
+    const kind = stdinKind();
+    const input = kind === 'none'
+      ? ''
+      : await readPipedInput(process.stdin, { firstByteMs: firstByteTimeoutMs(kind), warn: (m) => console.error(chalk.yellow(m)) });
+    const prompt = promptWithInput(argument, input);
     const { agent, harness, planMode } = await createSession(options, { interactive: false });
 
     let message: string | null = prompt;
