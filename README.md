@@ -64,6 +64,9 @@ jiva chat --continue
 # Try another model on the same endpoint and key, for this session only
 jiva chat --model gpt-oss-120b
 
+# Ask about a project without letting the agent change anything
+jiva chat --read-only
+
 # Give the agent access to another folder (repeatable), e.g. data outside your home
 jiva chat --add-dir /mnt/data --add-dir ../shared-libs
 
@@ -93,6 +96,12 @@ To resume this conversation, run: jiva chat --resume conv-0156261b-f862-4c72-8f8
 ```
 
 `jiva chat --resume` with no id lists saved conversations, the ones for the current folder (or `-w`) first; pick one with the arrow keys. `--resume <id>` takes the id, the file name (`conv-<uuid>.json`), a path to that file, or the bare uuid. The saved conversation decides the mode (a code-mode conversation resumes in code mode without `--code`) and the workspace (its own, if the folder still exists). Other options are not remembered: pass `--no-lsp`, `--mcp` and the like again. Inside a session, `/list` shows saved conversations and `/load` switches to one.
+
+### Read-only sessions
+
+With `--read-only` (on `jiva chat` or `jiva run`) the agent can read and search but not change files or run commands. MCP tools are offered only if their server marks them read-only (`readOnlyHint`); the built-in filesystem server does, the shell server does not. Code mode keeps `read_file`, `glob`, `grep` and sub-agents, which are read-only too, and leaves language servers off. Sub-agents and the evaluator harness get the same limit.
+
+It limits changes, not reading: the agent can still read any file it normally could and send it to your model. For MCP servers you add yourself, Jiva trusts what the server says about its tools.
 
 ### REPL commands
 

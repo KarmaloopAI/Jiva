@@ -59,6 +59,8 @@ export interface EvaluatorOrchestratorConfig {
   toolCallingHeaders?: Record<string, string>;
   /** Parallel tool execution settings (config `toolExecution`). */
   toolExecution?: import('../core/tool-scheduler.js').ToolExecutionSettingsInput;
+  /** Give the evaluator only read-only tools, as the agent it supervises has. */
+  readOnly?: boolean;
 }
 
 /**
@@ -116,6 +118,7 @@ export async function createEvaluatorHarness(
 
   // 2. Fresh MCPServerManager — same servers, independent connections
   const mcpManager = new MCPServerManager();
+  mcpManager.getClient().setReadOnly(orchestratorCfg.readOnly ?? false);
   await mcpManager.initialize(mcpServers);
 
   // 3. Shared workspace (reads the same files as the main agent)

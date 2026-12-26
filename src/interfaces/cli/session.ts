@@ -47,6 +47,8 @@ export interface SessionOptions {
   model?: string;
   addDir?: string[];
   quiet?: boolean;
+  /** Only let the agent use tools that change nothing. */
+  readOnly?: boolean;
   debug?: boolean;
   temperature?: number;
   maxIterations?: number;
@@ -75,6 +77,7 @@ export function addSessionOptions(cmd: Command): Command {
     .option('--continue', "Continue the most recent saved conversation for this workspace (the current directory unless -w is given)")
     .option('--model <name>', 'Use this reasoning model for the session instead of the configured one (same endpoint and API key)')
     .option('--add-dir <path>', 'Also let the agent read and write files in this directory, besides your user folder and the workspace (repeatable)', collectRepeated)
+    .option('--read-only', 'The agent can read and search but not change files or run commands. MCP tools are used only if their server marks them read-only')
     .option('-q, --quiet', 'Print only the answer, warnings and errors: no progress log lines')
     .option('--debug', 'Enable debug mode')
     .option('-t, --temperature <value>', 'Model temperature (0-1)', parseFloat)
@@ -217,14 +220,15 @@ function quoteForShell(value: string): string {
  */
 export function resumeCommand(
   agent: IAgent,
-  options: Pick<SessionOptions, 'config'> = {},
+  options: Pick<SessionOptions, 'config' | 'readOnly'> = {},
   command: 'chat' | 'run' = 'chat',
 ): string | null {
   const id = agent.getConversationManager()?.getCurrentConversationId();
   if (!id) return null;
   const config = options.config ? ` --config ${quoteForShell(resolve(options.config))}` : '';
   const prompt = command === 'run' ? ' "<next prompt>"' : '';
-  return `jiva ${command} --resume ${quoteForShell(id)}${config}${prompt}`;
+  const readOnly = options.readOnly ? ' --read-only' : '';
+  return `jiva ${command} --resume ${quoteForShell(id)}${config}${readOnly}${prompt}`;
 }
 
 // ── Configuration ───────────────────────────────────────────────────────────
@@ -423,9 +427,11 @@ async function startMcpServersForMode(
   useCodeMode: boolean,
   workspaceDir: string,
   mcpOption?: string,
+  readOnly = false,
 ): Promise<MCPServerManager> {
   const mcpManager = new MCPServerManager();
   mcpManager.getClient().setWorkspace(resolve(workspaceDir));
+  mcpManager.getClient().setReadOnly(readOnly);
   const wanted = useCodeMode
     ? Object.fromEntries(
         Object.entries(mcpServers).filter(([name]) => resolveCodeModeMcpNames(mcpServers, mcpOption).includes(name)),
@@ -555,9 +561,9 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   // Decide the mode BEFORE starting MCP servers: code mode only needs the
   // servers it actually exposes, so it doesn't pay for `npx` startups of
   // servers it never uses.
-  const mcpManager = await startMcpServersForMode(mcpServers, useCodeMode, workspaceDir, options.mcp);
+  const mcpManager = await startMcpServersForMode(mcpServers, useCodeMode, workspaceDir, options.mcp, options.readOnly);
 
-  const workspace = new WorkspaceManager({ workspaceDir, directivePath: options.directive });
+  const workspace = new WorkspaceManager({ workspaceDir, directivePath: options.directive, readOnly: options.readOnly });
   await workspace.initialize();
 
   const { PersonaManager } = await import('../../personas/persona-manager.js');
@@ -572,7 +578,8 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   let agent: IAgent;
   if (useCodeMode) {
     const { CodeAgent } = await import('../../code/agent.js');
-    const lspEnabled = options.lsp !== false && (config.codeMode?.lsp?.enabled ?? true);
+    // Language servers only serve diagnostics after edits, which a read-only session has none of.
+    const lspEnabled = !options.readOnly && options.lsp !== false && (config.codeMode?.lsp?.enabled ?? true);
     const maxIterations = options.maxIterations || config.codeMode?.maxIterations || 50;
     const codeMcpServerNames = resolveCodeModeMcpNames(mcpServers, options.mcp);
     if (codeMcpServerNames.length > 0) {
@@ -589,6 +596,7 @@ export async function createSession(options: SessionOptions, { interactive }: { 
       mcpManager: codeMcpServerNames.length > 0 ? mcpManager : undefined,
       mcpServerNames: codeMcpServerNames,
       harness: options.harness === 'evaluator' ? 'evaluator' : undefined,
+      readOnly: options.readOnly,
       compactionThreshold: config.codeMode?.compactionThreshold ?? config.compaction?.threshold,
       toolExecution: config.toolExecution,
     });
@@ -624,6 +632,10 @@ export async function createSession(options: SessionOptions, { interactive }: { 
     say(chalk.cyan('Plan mode active: implementation plans will be shown for approval before execution.\n'));
   }
 
+  if (options.readOnly) {
+    say(chalk.cyan('Read-only: the agent cannot change files or run commands.\n'));
+  }
+
   let harness: EvaluatorHarness | undefined;
   if (options.harness === 'evaluator') {
     const { createEvaluatorHarness } = await import('../../evaluator/index.js');
@@ -643,6 +655,7 @@ export async function createSession(options: SessionOptions, { interactive }: { 
         toolCallingHeaders: toolCalling.headers,
       }),
       toolExecution: config.toolExecution,
+      readOnly: options.readOnly,
     });
     say(chalk.magenta('⚡ Evaluator harness active — a supervisor agent will validate task completion after each response.\n'));
   }
