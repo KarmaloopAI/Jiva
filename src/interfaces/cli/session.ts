@@ -11,6 +11,7 @@
 
 import { Command } from 'commander';
 import chalk from 'chalk';
+import inquirer from 'inquirer';
 import { existsSync, statSync } from 'fs';
 import { readFile } from 'fs/promises';
 import { basename, parse, resolve } from 'path';
@@ -40,7 +41,8 @@ export interface SessionOptions {
   config?: string;
   workspace?: string;
   directive?: string;
-  resume?: string;
+  /** true when --resume is given without an id. */
+  resume?: string | boolean;
   continue?: boolean;
   model?: string;
   addDir?: string[];
@@ -69,7 +71,7 @@ export function addSessionOptions(cmd: Command): Command {
     .option('-c, --config <path>', 'Path to configuration JSON file (used instead of ~/.jiva/config.json)')
     .option('-w, --workspace <path>', "Workspace directory (default: the current directory; a resumed conversation's own workspace)")
     .option('-d, --directive <path>', 'Path to jiva-directive.md file')
-    .option('--resume <id>', 'Continue a saved conversation: its id, with or without ".json" (see /list in chat)')
+    .option('--resume [id]', 'Continue a saved conversation: its id, with or without ".json". Without an id, jiva chat lists them to pick from')
     .option('--continue', "Continue the most recent saved conversation for this workspace (the current directory unless -w is given)")
     .option('--model <name>', 'Use this reasoning model for the session instead of the configured one (same endpoint and API key)')
     .option('--add-dir <path>', 'Also let the agent read and write files in this directory, besides your user folder and the workspace (repeatable)', collectRepeated)
@@ -140,6 +142,66 @@ export async function findLatestConversation(storage: StorageProvider, workspace
     );
   }
   return saved;
+}
+
+export interface ConversationChoice {
+  name: string;
+  /** The conversation id; empty for Cancel. */
+  value: string;
+}
+
+/** Asks which conversation to resume; resolves to '' when the person backs out. */
+export type AskConversation = (choices: ConversationChoice[]) => Promise<string>;
+
+function oneLine(text: string, max: number): string {
+  // Titles come from message text: keep control characters away from the terminal.
+  const clean = text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+/**
+ * Saved conversations to pick from: those of `workspace` first, then the rest
+ * with the folder they belong to, each group newest first.
+ */
+export async function conversationChoices(storage: StorageProvider, workspace: string): Promise<ConversationChoice[]> {
+  const wanted = resolve(workspace);
+  const here = (c: { workspace?: string }) => !!c.workspace && resolve(c.workspace) === wanted;
+  const all = await storage.listConversations();
+  return [...all.filter(here), ...all.filter(c => !here(c))].map(c => {
+    const code = c.type === 'code' ? ' [code]' : '';
+    const folder = here(c) || !c.workspace ? '' : ` in ${oneLine(c.workspace, 200)}`;
+    return {
+      name: `${oneLine(c.title || 'Untitled conversation', 50)}${code} (${new Date(c.updated).toLocaleString()}, ${c.messageCount} messages)${folder}`,
+      value: c.id,
+    };
+  });
+}
+
+async function askInTerminal(choices: ConversationChoice[]): Promise<string> {
+  try {
+    const { id } = await inquirer.prompt([
+      { type: 'list', name: 'id', message: 'Resume which conversation?', choices, pageSize: 10, loop: false },
+    ]);
+    return id;
+  } catch (error) {
+    if ((error as Error).name === 'ExitPromptError') return ''; // Ctrl+C
+    throw error;
+  }
+}
+
+/** `--resume` without an id: let the person pick a saved conversation. */
+export async function pickSavedConversation(
+  storage: StorageProvider,
+  workspace: string,
+  ask: AskConversation = askInTerminal,
+): Promise<SavedConversation> {
+  const choices = await conversationChoices(storage, workspace);
+  if (choices.length === 0) {
+    throw new CliUsageError('No saved conversations to resume yet. Start one with jiva chat.');
+  }
+  const id = await ask([...choices, { name: 'Cancel', value: '' }]);
+  if (!id) throw new CliUsageError('No conversation picked.');
+  return findSavedConversation(storage, id);
 }
 
 function quoteForShell(value: string): string {
@@ -441,11 +503,21 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   if (options.resume && options.continue) {
     throw new CliUsageError('Use either --resume <id> or --continue, not both.');
   }
-  const resumed = options.resume
-    ? await findSavedConversation(storageProvider, options.resume)
-    : options.continue
-      ? await findLatestConversation(storageProvider, options.workspace || process.cwd())
-      : undefined;
+  if (options.resume === true && !(interactive && process.stdin.isTTY && process.stdout.isTTY)) {
+    throw new CliUsageError(
+      interactive
+        ? 'Picking a conversation needs a terminal. Use --resume <id> or --continue.'
+        : 'jiva run needs --resume <id> or --continue. jiva chat --resume lists conversations to pick from.',
+    );
+  }
+  const workspaceForResume = options.workspace || process.cwd();
+  const resumed = options.resume === true
+    ? await pickSavedConversation(storageProvider, workspaceForResume)
+    : options.resume
+      ? await findSavedConversation(storageProvider, options.resume)
+      : options.continue
+        ? await findLatestConversation(storageProvider, workspaceForResume)
+        : undefined;
 
   let useCodeMode = !!options.code || (config.codeMode?.enabled ?? false);
   if (resumed) {
