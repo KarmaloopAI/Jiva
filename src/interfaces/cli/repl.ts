@@ -5,7 +5,7 @@
 import inquirer from 'inquirer';
 import * as readline from 'readline';
 import chalk from 'chalk';
-import ora from 'ora';
+import { createSpinner } from './spinner.js';
 import { DualAgent } from '../../core/dual-agent.js';
 import { logger } from '../../utils/logger.js';
 import { orchestrationLogger } from '../../utils/orchestration-logger.js';
@@ -251,7 +251,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
       }
 
       if (command === 'compact') {
-        const spinner = ora('Compacting conversation...').start();
+        const spinner = createSpinner({ text: 'Compacting conversation...' }).start();
         try {
           const r = await agent.compact();
           spinner.stop();
@@ -335,7 +335,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
     // ── Plan-then-approve flow (code mode + --plan flag) ───────────────────
 
     if (planMode && typeof (agent as any).plan === 'function') {
-      const planSpinner = ora({ text: 'Exploring codebase and generating plan...', discardStdin: false }).start();
+      const planSpinner = createSpinner({ text: 'Exploring codebase and generating plan...', discardStdin: false }).start();
       let planText = '';
       try {
         planText = await (agent as any).plan(trimmedMessage);
@@ -370,7 +370,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
     }
 
     // ── Execute ─────────────────────────────────────────────────────────────
-    const spinner = ora({ text: 'Thinking...', discardStdin: false }).start();
+    const spinner = createSpinner({ text: 'Thinking...', discardStdin: false }).start();
 
     // readline intercepts Ctrl+C (raw mode), so process-level SIGINT won't
     // fire — use stopCurrentAgent instead, dispatched from rl.on('SIGINT').
