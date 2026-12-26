@@ -36,6 +36,9 @@ export class MCPError extends JivaError {
   }
 }
 
+/** The user said no to a tool call (`--ask`). */
+export class ToolDeclinedError extends MCPError {}
+
 export class WorkspaceError extends JivaError {
   constructor(message: string) {
     super(message, 'WORKSPACE_ERROR');

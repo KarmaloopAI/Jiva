@@ -216,7 +216,7 @@ addSessionOptions(
     .description('Start interactive chat with Jiva'),
 ).action(async (options: SessionOptions) => {
   try {
-    const { agent, harness, planMode, personaManager } = await createSession(options, { interactive: true });
+    const { agent, harness, planMode, personaManager, approvals } = await createSession(options, { interactive: true });
 
     // The last thing printed, however the session ends: after cleanup, or by the
     // REPL when Ctrl+C has to cut a slow cleanup short.
@@ -230,7 +230,7 @@ addSessionOptions(
       }
     };
 
-    await startREPL({ agent, planMode, harness, personaManager, onForcedExit: showResumeHint });
+    await startREPL({ agent, planMode, harness, personaManager, approvals, onForcedExit: showResumeHint });
     await endSession(agent, harness);
     showResumeHint();
 

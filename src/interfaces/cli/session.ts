@@ -33,6 +33,7 @@ import type { SavedConversation } from '../../storage/types.js';
 // values, which tsx (the test runner) cannot load.
 import { createLocalProvider } from '../../storage/factory.js';
 import { logger, LogLevel } from '../../utils/logger.js';
+import { Approvals, type Approver } from '../../core/approval.js';
 import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE, SHELL_MCP_PACKAGE } from '../../utils/platform.js';
 import { runSetupWizard } from './setup-wizard.js';
 
@@ -49,6 +50,8 @@ export interface SessionOptions {
   quiet?: boolean;
   /** Only let the agent use tools that change nothing. */
   readOnly?: boolean;
+  /** Ask before each tool call that can change something. */
+  ask?: boolean;
   debug?: boolean;
   temperature?: number;
   maxIterations?: number;
@@ -78,6 +81,7 @@ export function addSessionOptions(cmd: Command): Command {
     .option('--model <name>', 'Use this reasoning model for the session instead of the configured one (same endpoint and API key)')
     .option('--add-dir <path>', 'Also let the agent read and write files in this directory, besides your user folder and the workspace (repeatable)', collectRepeated)
     .option('--read-only', 'The agent can read and search but not change files or run commands. MCP tools are used only if their server marks them read-only')
+    .option('--ask', 'Before each call that can change files or run commands, show it and ask (jiva chat)')
     .option('-q, --quiet', 'Print only the answer, warnings and errors: no progress log lines')
     .option('--debug', 'Enable debug mode')
     .option('-t, --temperature <value>', 'Model temperature (0-1)', parseFloat)
@@ -220,7 +224,7 @@ function quoteForShell(value: string): string {
  */
 export function resumeCommand(
   agent: IAgent,
-  options: Pick<SessionOptions, 'config' | 'readOnly'> = {},
+  options: Pick<SessionOptions, 'config' | 'readOnly' | 'ask'> = {},
   command: 'chat' | 'run' = 'chat',
 ): string | null {
   const id = agent.getConversationManager()?.getCurrentConversationId();
@@ -228,7 +232,8 @@ export function resumeCommand(
   const config = options.config ? ` --config ${quoteForShell(resolve(options.config))}` : '';
   const prompt = command === 'run' ? ' "<next prompt>"' : '';
   const readOnly = options.readOnly ? ' --read-only' : '';
-  return `jiva ${command} --resume ${quoteForShell(id)}${config}${readOnly}${prompt}`;
+  const ask = options.ask && command === 'chat' ? ' --ask' : '';
+  return `jiva ${command} --resume ${quoteForShell(id)}${config}${readOnly}${ask}${prompt}`;
 }
 
 // ── Configuration ───────────────────────────────────────────────────────────
@@ -428,10 +433,12 @@ async function startMcpServersForMode(
   workspaceDir: string,
   mcpOption?: string,
   readOnly = false,
+  approve?: Approver,
 ): Promise<MCPServerManager> {
   const mcpManager = new MCPServerManager();
   mcpManager.getClient().setWorkspace(resolve(workspaceDir));
   mcpManager.getClient().setReadOnly(readOnly);
+  mcpManager.getClient().setApprover(approve);
   const wanted = useCodeMode
     ? Object.fromEntries(
         Object.entries(mcpServers).filter(([name]) => resolveCodeModeMcpNames(mcpServers, mcpOption).includes(name)),
@@ -468,6 +475,8 @@ export interface CliSession {
   planMode: boolean;
   personaManager: PersonaManager;
   codeMode: boolean;
+  /** With --ask: give it a prompt, or every call that needs an answer is declined. */
+  approvals?: Approvals;
   /** The conversation continued with --resume, if any. */
   resumed?: SavedConversation;
 }
@@ -492,6 +501,15 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   if (options.harness !== undefined && options.harness !== 'evaluator') {
     throw new CliUsageError(`Unknown harness "${options.harness}". The only harness is "evaluator".`);
   }
+
+  if (options.ask && !(interactive && process.stdin.isTTY && process.stdout.isTTY)) {
+    throw new CliUsageError(
+      interactive
+        ? '--ask needs a terminal to ask in. Use --read-only to block changes instead.'
+        : 'jiva run cannot ask. Use --read-only, or jiva chat --ask.',
+    );
+  }
+  const approvals = options.ask ? new Approvals() : undefined;
 
   quiet = !!options.quiet && !options.debug;
   logger.setQuiet(quiet);
@@ -561,7 +579,7 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   // Decide the mode BEFORE starting MCP servers: code mode only needs the
   // servers it actually exposes, so it doesn't pay for `npx` startups of
   // servers it never uses.
-  const mcpManager = await startMcpServersForMode(mcpServers, useCodeMode, workspaceDir, options.mcp, options.readOnly);
+  const mcpManager = await startMcpServersForMode(mcpServers, useCodeMode, workspaceDir, options.mcp, options.readOnly, approvals?.approve);
 
   const workspace = new WorkspaceManager({ workspaceDir, directivePath: options.directive, readOnly: options.readOnly });
   await workspace.initialize();
@@ -597,6 +615,7 @@ export async function createSession(options: SessionOptions, { interactive }: { 
       mcpServerNames: codeMcpServerNames,
       harness: options.harness === 'evaluator' ? 'evaluator' : undefined,
       readOnly: options.readOnly,
+      approve: approvals?.approve,
       compactionThreshold: config.codeMode?.compactionThreshold ?? config.compaction?.threshold,
       toolExecution: config.toolExecution,
     });
@@ -636,6 +655,10 @@ export async function createSession(options: SessionOptions, { interactive }: { 
     say(chalk.cyan('Read-only: the agent cannot change files or run commands.\n'));
   }
 
+  if (approvals) {
+    say(chalk.cyan('Ask mode: you approve each call that can change files or run commands.\n'));
+  }
+
   let harness: EvaluatorHarness | undefined;
   if (options.harness === 'evaluator') {
     const { createEvaluatorHarness } = await import('../../evaluator/index.js');
@@ -656,9 +679,10 @@ export async function createSession(options: SessionOptions, { interactive }: { 
       }),
       toolExecution: config.toolExecution,
       readOnly: options.readOnly,
+      approve: approvals?.approve,
     });
     say(chalk.magenta('⚡ Evaluator harness active — a supervisor agent will validate task completion after each response.\n'));
   }
 
-  return { agent, harness, planMode, personaManager, codeMode: useCodeMode, resumed };
+  return { agent, harness, planMode, personaManager, codeMode: useCodeMode, resumed, approvals };
 }
