@@ -67,6 +67,9 @@ jiva chat --model gpt-oss-120b
 # Ask about a project without letting the agent change anything
 jiva chat --read-only
 
+# Approve each change or command before it runs
+jiva chat --ask
+
 # Give the agent access to another folder (repeatable), e.g. data outside your home
 jiva chat --add-dir /mnt/data --add-dir ../shared-libs
 
@@ -102,6 +105,8 @@ To resume this conversation, run: jiva chat --resume conv-0156261b-f862-4c72-8f8
 With `--read-only` (on `jiva chat` or `jiva run`) the agent can read and search but not change files or run commands. MCP tools are offered only if their server marks them read-only (`readOnlyHint`); the built-in filesystem server does, the shell server does not. Code mode keeps `read_file`, `glob`, `grep` and sub-agents, which are read-only too, and leaves language servers off. Sub-agents and the evaluator harness get the same limit.
 
 It limits changes, not reading: the agent can still read any file it normally could and send it to your model. For MCP servers you add yourself, Jiva trusts what the server says about its tools.
+
+With `jiva chat --ask`, each call that can change files or run commands is shown with its arguments and waits for you: `y` runs it, `a` runs it and stops asking about that tool until you exit, anything else declines. It covers the same calls `--read-only` blocks, so an MCP tool is asked about unless its server marks it read-only (the shell server does not, even for `git log`). `always` on the shell tool allows every later command. It needs a terminal, so `jiva run` does not take it.
 
 ### REPL commands
 

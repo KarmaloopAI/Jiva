@@ -6,6 +6,7 @@ import inquirer from 'inquirer';
 import * as readline from 'readline';
 import chalk from 'chalk';
 import { createSpinner } from './spinner.js';
+import { describeArgs, visible, type ApprovalAnswer, type Approvals } from '../../core/approval.js';
 import { DualAgent } from '../../core/dual-agent.js';
 import { logger } from '../../utils/logger.js';
 import { orchestrationLogger } from '../../utils/orchestration-logger.js';
@@ -39,6 +40,8 @@ export interface REPLOptions {
    * cleanup took too long, so last words (the resume hint) still get printed.
    */
   onForcedExit?: () => void;
+  /** With --ask: the questions are shown and answered here. */
+  approvals?: Approvals;
 }
 
 function exitRepl(rl: readline.Interface, onForcedExit?: () => void): void {
@@ -54,6 +57,14 @@ function exitRepl(rl: readline.Interface, onForcedExit?: () => void): void {
     onForcedExit?.();
     process.exit(0);
   }, 500).unref();
+}
+
+/** Anything but a clear yes is a no. */
+export function parseApproval(line: string): ApprovalAnswer {
+  const answer = line.trim().toLowerCase();
+  if (answer === 'y' || answer === 'yes') return 'yes';
+  if (answer === 'a' || answer === 'always') return 'always';
+  return 'no';
 }
 
 /** Print a plan produced by agent.plan() for the user to approve. */
@@ -119,7 +130,7 @@ export function printHarnessResult(harnessResult: import('../../evaluator/types.
 }
 
 export async function startREPL(options: REPLOptions): Promise<void> {
-  const { agent, planMode = false, harness, personaManager, onForcedExit } = options;
+  const { agent, planMode = false, harness, personaManager, onForcedExit, approvals } = options;
 
   console.log(chalk.bold.cyan('\n∞ Jiva Agent - Interactive Mode\n'));
   console.log(chalk.gray('Type your message and press Enter. Type /help for commands or /exit to quit.\n'));
@@ -204,6 +215,31 @@ export async function startREPL(options: REPLOptions): Promise<void> {
       rl.once('close', closeHandler);
     });
   }
+
+  // The turn's spinner, stopped while a question is on screen.
+  let turnSpinner: ReturnType<typeof createSpinner> | null = null;
+  approvals?.setPrompt(async ({ tool, args }, signal) => {
+    const wasSpinning = turnSpinner?.isSpinning ?? false;
+    turnSpinner?.stop();
+    console.log(chalk.bold.yellow(`\nJiva wants to run ${visible(tool)}`));
+    console.log(describeArgs(args));
+    process.stdout.write(chalk.yellow('Allow? [y]es, [a]lways for this tool, [N]o: '));
+    const answer = await new Promise<string>(resolve => {
+      if (inputClosed) return resolve('');
+      const done = (line: string) => {
+        rl.removeListener('line', done);
+        rl.removeListener('close', closed);
+        signal?.removeEventListener('abort', closed);
+        resolve(line);
+      };
+      const closed = () => done('');
+      rl.on('line', done);
+      rl.on('close', closed);
+      signal?.addEventListener('abort', closed, { once: true });
+    });
+    if (wasSpinning && !signal?.aborted) turnSpinner?.start();
+    return parseApproval(answer);
+  });
 
   // Skill body to prepend to the next user message after a /skill-name command.
   let pendingSkillBody: string | null = null;
@@ -371,6 +407,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
 
     // ── Execute ─────────────────────────────────────────────────────────────
     const spinner = createSpinner({ text: 'Thinking...', discardStdin: false }).start();
+    turnSpinner = spinner;
 
     // readline intercepts Ctrl+C (raw mode), so process-level SIGINT won't
     // fire — use stopCurrentAgent instead, dispatched from rl.on('SIGINT').

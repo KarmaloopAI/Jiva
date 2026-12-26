@@ -310,6 +310,12 @@ NEXT_ACTION: <what to do next, if CONTINUE>`;
     workerResult: WorkerResult,
     originalRequest: string,
   ): Promise<{ accepted: boolean; specificCorrection?: string }> {
+    // Retrying would push the model to do what the user just said no to.
+    if (workerResult.declined) {
+      logger.info(`[Manager] Accepted subtask — the user declined a call`);
+      return { accepted: true };
+    }
+
     // Fast-path accept: tools were used and result has substance
     if (workerResult.toolsUsed.length > 0 && workerResult.result.length >= 100) {
       logger.info(`[Manager] Auto-accepted subtask (${workerResult.toolsUsed.length} tools used, ${workerResult.result.length} chars)`);

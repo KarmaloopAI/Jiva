@@ -42,6 +42,7 @@ import type { IAgent } from '../core/agent-interface.js';
 import type { MCPServerConfig } from '../core/config.js';
 import type { HarnessOptions } from './types.js';
 import type { OpenRouterConfig } from '../models/openrouter.js';
+import type { Approver } from '../core/approval.js';
 
 export interface EvaluatorOrchestratorConfig {
   endpoint: string;
@@ -61,6 +62,8 @@ export interface EvaluatorOrchestratorConfig {
   toolExecution?: import('../core/tool-scheduler.js').ToolExecutionSettingsInput;
   /** Give the evaluator only read-only tools, as the agent it supervises has. */
   readOnly?: boolean;
+  /** Ask before a tool call that can change something. */
+  approve?: Approver;
 }
 
 /**
@@ -119,6 +122,8 @@ export async function createEvaluatorHarness(
   // 2. Fresh MCPServerManager — same servers, independent connections
   const mcpManager = new MCPServerManager();
   mcpManager.getClient().setReadOnly(orchestratorCfg.readOnly ?? false);
+  mcpManager.getClient().setApprover(orchestratorCfg.approve);
+  mcpManager.getClient().setWorkspace(mainAgent.getWorkspace().getWorkspaceDir());
   await mcpManager.initialize(mcpServers);
 
   // 3. Shared workspace (reads the same files as the main agent)

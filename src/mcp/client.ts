@@ -12,9 +12,10 @@ import {
   CallToolResultSchema,
   ListToolsResultSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { MCPError } from '../utils/errors.js';
+import { MCPError, ToolDeclinedError } from '../utils/errors.js';
 import { AbortedError, currentAbortSignal, linkedController, throwIfAborted } from '../core/abort.js';
 import { logger } from '../utils/logger.js';
+import { declinedMessage, type Approver } from '../core/approval.js';
 import { Tool } from '../models/base.js';
 import { mcpServerCwd, shellCallArgs, takesWorkspace } from './server-cwd.js';
 
@@ -175,6 +176,13 @@ export class MCPClient {
     this.readOnly = readOnly;
   }
 
+  private approver?: Approver;
+
+  /** Ask before running any tool its server does not mark read-only. */
+  setApprover(approver: Approver | undefined): void {
+    this.approver = approver;
+  }
+
   private offeredTools(connection: { tools: Tool[] }): Tool[] {
     return this.readOnly ? connection.tools.filter(t => t.annotations?.readOnlyHint === true) : connection.tools;
   }
@@ -243,6 +251,11 @@ export class MCPClient {
 
     if (this.readOnly && !this.offeredTools(connection).some(t => t.name === actualToolName)) {
       throw new MCPError(`'${toolName}' is not available: this session is read-only`, serverName);
+    }
+
+    const changes = connection.tools.find(t => t.name === actualToolName)?.annotations?.readOnlyHint !== true;
+    if (this.approver && changes && !(await this.approver({ tool: toolName, args }, options.signal))) {
+      throw new ToolDeclinedError(declinedMessage(toolName), serverName);
     }
 
     // Aborting rejects the call at once and sends the server a cancellation

@@ -32,6 +32,7 @@ import {
 } from '../core/tool-scheduler.js';
 import { STOPPED_BY_USER, isAbortError, linkedController, runWithAbortSignal } from '../core/abort.js';
 import { ASK_USER_GUIDANCE, ASK_USER_TOOL, runAskUser, type AskUserHandler } from '../core/ask-user.js';
+import { declinedMessage, type Approver } from '../core/approval.js';
 import {
   ReadFileTool,
   EditFileTool,
@@ -196,6 +197,8 @@ export interface CodeAgentConfig {
   askUser?: AskUserHandler;
   /** No edit, write or shell tools. MCP tools are limited by the MCP client's own setReadOnly. */
   readOnly?: boolean;
+  /** Ask before editing, writing or running a command. */
+  approve?: Approver;
 }
 
 const DEFAULT_MAX_ITERATIONS = 50;
@@ -389,6 +392,17 @@ function buildMCPAdapters(mcpManager: MCPServerManager | undefined, serverNames:
   return adapters;
 }
 
+function askBeforeRunning(tool: ICodeTool, approve: Approver | undefined): ICodeTool {
+  if (!approve) return tool;
+  return {
+    ...tool,
+    async execute(args, ctx) {
+      if (!(await approve({ tool: tool.name, args }, ctx.signal))) return declinedMessage(tool.name);
+      return tool.execute(args, ctx);
+    },
+  };
+}
+
 /** The `ask_user` tool as a code tool. It runs alone: nothing else should happen while the user decides. */
 function buildAskUserTool(handler: AskUserHandler): ICodeTool {
   return {
@@ -418,6 +432,7 @@ export class CodeAgent {
   private toolExecution: { parallel: boolean; maxConcurrency: number };
   private _askUser?: AskUserHandler;
   private readOnly: boolean;
+  private approve?: Approver;
   /** Aborted by stop(): cancels whatever the turn is doing (see core/abort.ts). */
   private _turnAbort?: AbortController;
 
@@ -443,13 +458,16 @@ export class CodeAgent {
     this._askUser = config.askUser;
 
     this.readOnly = config.readOnly ?? false;
+    this.approve = config.approve;
+    // MCP tools are asked about inside MCPClient; the built-in ones here.
+    const gate = (tool: ICodeTool): ICodeTool => askBeforeRunning(tool, config.approve);
 
     this.tools = [
       ReadFileTool,
-      ...(this.readOnly ? [] : [EditFileTool, WriteFileTool]),
+      ...(this.readOnly ? [] : [gate(EditFileTool), gate(WriteFileTool)]),
       GlobTool,
       GrepTool,
-      ...(this.readOnly ? [] : [BashTool]),
+      ...(this.readOnly ? [] : [gate(BashTool)]),
       ...(this.depth < this.maxDepth ? [SpawnCodeAgentTool] : []),
       ...(config.askUser ? [buildAskUserTool(config.askUser)] : []),
       ...buildMCPAdapters(config.mcpManager, config.mcpServerNames ?? []),
@@ -1651,6 +1669,7 @@ Keep the summary concise but complete. Focus on what would help continue the wor
                     toolExecution: this.toolExecution,
                     askUser: this._askUser,
                     readOnly: this.readOnly,
+                    approve: this.approve,
                   });
                   // Share the parent's LSP manager so servers don't restart
                   child.lsp = this.lsp;
