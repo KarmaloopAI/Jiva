@@ -7,6 +7,8 @@ import { Command } from 'commander';
 import {
   addDefaultMcpServers,
   addSessionOptions,
+  conversationChoices,
+  pickSavedConversation,
   resolveAddDirs,
   CliUsageError,
   findLatestConversation,
@@ -174,4 +176,44 @@ test('--add-dir: the extra directories reach the filesystem server, after the us
   const again: Record<string, any> = { filesystem: { command: 'npx', args: ['old'], enabled: true } };
   addDefaultMcpServers(again, '/work/proj', ['/data/a']);
   assert.ok(again.filesystem.args.includes('/data/a'));
+});
+
+test('--resume without an id offers this folder first, and resumes the one picked', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'jiva-pick-'));
+  try {
+    const storage = new LocalStorageProvider({ basePath: base });
+    await storage.initialize();
+    await assert.rejects(pickSavedConversation(storage, '/work/a', async () => assert.fail('nothing to ask about')), /No saved conversations/);
+
+    const save = (id: string, day: string, workspace: string, title: string, type: 'chat' | 'code') =>
+      storage.saveConversation({
+        metadata: { id, title, created: `2026-12-${day}T00:00:00Z`, updated: `2026-12-${day}T00:00:00Z`, messageCount: 2, type, workspace },
+        messages: [{ role: 'user', content: 'hi' }],
+      });
+    await save('conv-here-old', '01', '/work/a', 'Older here', 'chat');
+    await save('conv-elsewhere', '03', '/work/b', 'Else\u001b[2Jwhere\nsecond line', 'code');
+    await save('conv-here-new', '02', '/work/a', 'x'.repeat(80), 'chat');
+
+    const choices = await conversationChoices(storage, '/work/a');
+    assert.deepEqual(choices.map((c) => c.value), ['conv-here-new', 'conv-here-old', 'conv-elsewhere']);
+    assert.match(choices[0].name, /^x{49}… \(/);
+    assert.doesNotMatch(choices[1].name, / in /);
+    assert.match(choices[2].name, /^Else \[2Jwhere second line \[code\] \(.*, 2 messages\) in /);
+
+    const picked = await pickSavedConversation(storage, '/work/a', async (offered) => {
+      assert.equal(offered.at(-1)?.name, 'Cancel');
+      return offered[2].value;
+    });
+    assert.equal(picked.metadata.id, 'conv-elsewhere');
+    await assert.rejects(pickSavedConversation(storage, '/work/a', async () => ''), /No conversation picked/);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('--resume parses with and without an id', () => {
+  const parse = (args: string[]) => addSessionOptions(new Command()).exitOverride().parse(args, { from: 'user' }).opts();
+  assert.equal(parse(['--resume']).resume, true);
+  assert.equal(parse(['--resume', '--quiet']).resume, true);
+  assert.equal(parse(['--resume', ID]).resume, ID);
 });

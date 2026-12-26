@@ -68,6 +68,7 @@ jiva chat --model gpt-oss-120b
 jiva chat --add-dir /mnt/data --add-dir ../shared-libs
 
 # Continue a saved conversation, interactively or with one more prompt
+jiva chat --resume   # pick from a list
 jiva chat --resume conv-0156261b-f862-4c72-8f89-64e05c21f7a6
 jiva run --resume conv-0156261b-f862-4c72-8f89-64e05c21f7a6 "Now add tests for it"
 ```
@@ -91,7 +92,7 @@ Every conversation is saved in `~/.jiva/conversations/` as it goes. When you lea
 To resume this conversation, run: jiva chat --resume conv-0156261b-f862-4c72-8f89-64e05c21f7a6
 ```
 
-`--resume` takes the id, the file name (`conv-<uuid>.json`), a path to that file, or the bare uuid. The saved conversation decides the mode (a code-mode conversation resumes in code mode without `--code`) and the workspace (its own, if the folder still exists). Other options are not remembered: pass `--no-lsp`, `--mcp` and the like again. Inside a session, `/list` shows saved conversations and `/load` switches to one.
+`jiva chat --resume` with no id lists saved conversations, the ones for the current folder (or `-w`) first; pick one with the arrow keys. `--resume <id>` takes the id, the file name (`conv-<uuid>.json`), a path to that file, or the bare uuid. The saved conversation decides the mode (a code-mode conversation resumes in code mode without `--code`) and the workspace (its own, if the folder still exists). Other options are not remembered: pass `--no-lsp`, `--mcp` and the like again. Inside a session, `/list` shows saved conversations and `/load` switches to one.
 
 ### REPL commands
 
