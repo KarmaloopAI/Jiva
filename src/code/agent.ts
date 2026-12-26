@@ -194,6 +194,8 @@ export interface CodeAgentConfig {
    * the answers. The tool is only offered when this is set.
    */
   askUser?: AskUserHandler;
+  /** No edit, write or shell tools. MCP tools are limited by the MCP client's own setReadOnly. */
+  readOnly?: boolean;
 }
 
 const DEFAULT_MAX_ITERATIONS = 50;
@@ -415,6 +417,7 @@ export class CodeAgent {
   private _harness?: string;
   private toolExecution: { parallel: boolean; maxConcurrency: number };
   private _askUser?: AskUserHandler;
+  private readOnly: boolean;
   /** Aborted by stop(): cancels whatever the turn is doing (see core/abort.ts). */
   private _turnAbort?: AbortController;
 
@@ -439,13 +442,14 @@ export class CodeAgent {
     this.toolExecution = resolveToolExecutionSettings(config.toolExecution);
     this._askUser = config.askUser;
 
+    this.readOnly = config.readOnly ?? false;
+
     this.tools = [
       ReadFileTool,
-      EditFileTool,
-      WriteFileTool,
+      ...(this.readOnly ? [] : [EditFileTool, WriteFileTool]),
       GlobTool,
       GrepTool,
-      BashTool,
+      ...(this.readOnly ? [] : [BashTool]),
       ...(this.depth < this.maxDepth ? [SpawnCodeAgentTool] : []),
       ...(config.askUser ? [buildAskUserTool(config.askUser)] : []),
       ...buildMCPAdapters(config.mcpManager, config.mcpServerNames ?? []),
@@ -1646,6 +1650,7 @@ Keep the summary concise but complete. Focus on what would help continue the wor
                     maxDepth: this.maxDepth,
                     toolExecution: this.toolExecution,
                     askUser: this._askUser,
+                    readOnly: this.readOnly,
                   });
                   // Share the parent's LSP manager so servers don't restart
                   child.lsp = this.lsp;

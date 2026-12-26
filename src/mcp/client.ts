@@ -165,6 +165,20 @@ export class MCPClient {
     await Promise.all(names.map(name => this.disconnect(name)));
   }
 
+  private readOnly = false;
+
+  /**
+   * Offer and run only the tools their server marks read-only
+   * (`annotations.readOnlyHint`). A tool with no annotation counts as writing.
+   */
+  setReadOnly(readOnly: boolean): void {
+    this.readOnly = readOnly;
+  }
+
+  private offeredTools(connection: { tools: Tool[] }): Tool[] {
+    return this.readOnly ? connection.tools.filter(t => t.annotations?.readOnlyHint === true) : connection.tools;
+  }
+
   /**
    * Get all available tools from all connected servers
    */
@@ -173,7 +187,7 @@ export class MCPClient {
 
     for (const connection of this.connections.values()) {
       // Prefix tool names with server name to avoid conflicts
-      const prefixedTools = connection.tools.map(tool => ({
+      const prefixedTools = this.offeredTools(connection).map(tool => ({
         ...tool,
         name: `${connection.name}__${tool.name}`,
         description: `[${connection.name}] ${tool.description}`,
@@ -193,7 +207,7 @@ export class MCPClient {
       return [];
     }
 
-    return connection.tools.map(tool => ({
+    return this.offeredTools(connection).map(tool => ({
       ...tool,
       name: `${serverName}__${tool.name}`,
       description: `[${serverName}] ${tool.description}`,
@@ -225,6 +239,10 @@ export class MCPClient {
     const connection = this.connections.get(serverName);
     if (!connection) {
       throw new MCPError(`MCP server '${serverName}' not connected`, serverName);
+    }
+
+    if (this.readOnly && !this.offeredTools(connection).some(t => t.name === actualToolName)) {
+      throw new MCPError(`'${toolName}' is not available: this session is read-only`, serverName);
     }
 
     // Aborting rejects the call at once and sends the server a cancellation
