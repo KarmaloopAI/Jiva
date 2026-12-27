@@ -78,3 +78,9 @@ test('each subtask gets exactly one retry and one entry', async () => {
     { subtask: 'B', result: 'result 4', accepted: false },
   ]);
 });
+
+test('it can be built without a persona manager', async () => {
+  const workspace = new WorkspaceManager({ workspaceDir: tmp });
+  await workspace.initialize();
+  assert.doesNotThrow(() => new DualAgent({ orchestrator: {} as any, mcpManager: {} as any, workspace }));
+});
