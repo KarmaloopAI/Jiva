@@ -148,15 +148,8 @@ export class DualAgent {
     this.worker = new WorkerAgent(this.orchestrator, this.mcpManager, this.workspace, this.maxIterations, this.personaManager || undefined, this.orchLogger, config.toolExecution);
 
     // Initialize AgentSpawner - always available as a baseline tool
-    // Create a PersonaManager if one wasn't provided
-    let spawnerPersonaManager: PersonaManager = this.personaManager!;
-    if (!this.personaManager) {
-      const { PersonaManager } = require('../personas/persona-manager.js');
-      // Use ephemeral=false for top-level agent's spawner (it should persist)
-      // Note: No StorageProvider here - CLI mode uses ConfigManager
-      spawnerPersonaManager = new PersonaManager([], false);
-      // Note: Not awaiting initialize() here - will be lazy loaded if needed
-    }
+    // CLI mode has no StorageProvider here; not initialized until something needs it.
+    const spawnerPersonaManager = this.personaManager ?? new PersonaManager([], false);
     
     this.agentSpawner = new AgentSpawner(
       this.orchestrator,
