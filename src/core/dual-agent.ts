@@ -495,21 +495,21 @@ VALIDATION GUIDANCE:
     this.orchLogger.logPhaseStart('EXECUTION');
 
     const { results } = progress;
-    const subtasksToExecute = plan.subtasks.slice(0, this.maxSubtasks);
-    // Max 1 retry per original subtask — keyed by original subtask text (not correction text)
-    const MAX_RETRIES_PER_SUBTASK = 1;
-    const subtaskRetryCounts = new Map<string, number>();
+    // `retryOf` is the result a retry replaces; a retry is never retried again.
+    const queue: { subtask: string; instruction: string; retryOf?: number }[] = plan.subtasks
+      .slice(0, this.maxSubtasks)
+      .map((subtask) => ({ subtask, instruction: subtask }));
 
-    for (let i = 0; i < subtasksToExecute.length; i++) {
+    for (let i = 0; i < queue.length; i++) {
       throwIfAborted();
 
-      const subtask = subtasksToExecute[i];
+      const { subtask, instruction, retryOf } = queue[i];
 
-      logger.info(`\n[Subtask ${i + 1}/${subtasksToExecute.length}] ${subtask}`);
+      logger.info(`\n[Subtask ${i + 1}/${queue.length}] ${instruction}`);
 
       // Worker executes subtask with shared context
       const workerResult = await this.worker.executeSubtask({
-        instruction: subtask,
+        instruction,
         context: serializeAgentContext(agentContext, 'worker'),
       }, agentContext);
 
@@ -523,28 +523,19 @@ VALIDATION GUIDANCE:
       // Manager reviews Worker's result — fast-path for common cases, LLM only for edge cases
       const review = await this.manager.reviewSubtaskResult(subtask, workerResult, userMessage);
 
-      results.push({
-        subtask,
-        result: workerResult.result,
-        accepted: review.accepted,
-      });
+      const outcome = { subtask, result: workerResult.result, accepted: review.accepted };
+      const index = retryOf ?? results.length;
+      results[index] = outcome;
 
-      if (!review.accepted && review.specificCorrection) {
-        // Determine the original subtask key for retry counting.
-        // Correction subtasks always start fresh — map them back to the original via
-        // their position in the queue vs the original plan length.
-        const originalSubtask = plan.subtasks[Math.min(i, plan.subtasks.length - 1)] || subtask;
-        const retryCount = subtaskRetryCounts.get(originalSubtask) || 0;
-
-        if (retryCount < MAX_RETRIES_PER_SUBTASK && subtasksToExecute.length < this.maxSubtasks) {
-          subtasksToExecute.splice(i + 1, 0, review.specificCorrection);
-          subtaskRetryCounts.set(originalSubtask, retryCount + 1);
-          logger.info(`[DualAgent] Inserted targeted retry at position ${i + 2} (retry ${retryCount + 1}/${MAX_RETRIES_PER_SUBTASK})`);
+      if (review.accepted) {
+        logger.info(`[Manager] Subtask accepted`);
+      } else if (review.specificCorrection) {
+        if (retryOf === undefined && queue.length < this.maxSubtasks) {
+          queue.splice(i + 1, 0, { subtask, instruction: review.specificCorrection, retryOf: index });
+          logger.info(`[DualAgent] Inserted targeted retry at position ${i + 2}`);
         } else {
           logger.warn(`[DualAgent] Retry budget exhausted or queue full — accepting partial result`);
         }
-      } else {
-        logger.info(`[Manager] Subtask accepted`);
       }
     }
 
