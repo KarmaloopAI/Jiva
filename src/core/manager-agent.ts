@@ -299,7 +299,7 @@ NEXT_ACTION: <what to do next, if CONTINUE>`;
    *
    * Rules (fast-path first — avoids an LLM call for the common case):
    * - AUTO-ACCEPT:  tools were used AND the result is substantive (>100 chars)
-   * - AUTO-REJECT:  no tools were used at all (pure hallucination / text-only response)
+   * - LLM REVIEW:   no tools were used; accepted only if the request needed none
    * - LLM REVIEW:  tools were used but result is suspiciously short (<100 chars)
    *
    * Returns { accepted: true } or { accepted: false, specificCorrection: "…" }.
@@ -322,9 +322,13 @@ NEXT_ACTION: <what to do next, if CONTINUE>`;
       return { accepted: true };
     }
 
-    // Fast-path reject: no tools at all — pure text-only response (hallucination)
+    // No tools at all: fine for a question answerable from knowledge, otherwise invented work.
     if (workerResult.toolsUsed.length === 0) {
-      logger.warn(`[Manager] Auto-rejected subtask — Worker used no tools`);
+      if (await this.needsNoTools(subtask, workerResult, originalRequest)) {
+        logger.info(`[Manager] Accepted subtask — answered without tools`);
+        return { accepted: true };
+      }
+      logger.info(`[Manager] Rejected subtask — Worker used no tools`);
       const correction = `You produced a text-only response without using any tools. You MUST use the available tools to complete this task. Do not fabricate or infer data — call the appropriate tools now.\n\nOriginal task: ${subtask}`;
       return { accepted: false, specificCorrection: correction };
     }
@@ -368,6 +372,45 @@ REJECT: <one sentence explaining what specific data is still missing>`;
 
     logger.info(`[Manager] LLM accepted subtask`);
     return { accepted: true };
+  }
+
+  /** True only on an explicit ACCEPT, so doubt and errors keep the retry. */
+  private async needsNoTools(subtask: string, workerResult: WorkerResult, originalRequest: string): Promise<boolean> {
+    if (!workerResult.success || !workerResult.result.trim() || workerResult.failedTools.length > 0) {
+      return false;
+    }
+
+    const reviewPrompt = `The Worker answered without calling any tool, so it has not looked at, changed or run anything.
+
+Original user request: ${originalRequest}
+
+Subtask assigned to Worker: ${subtask}
+
+Worker's result:
+${workerResult.result}
+
+ACCEPT only if both are true:
+- The request can be answered well from general knowledge or text given in the request itself (an explanation, a definition, advice, writing, simple reasoning)
+- The result does not say or imply that anything was read, searched, created, changed, run or fetched
+
+REJECT if the answer depends on files, this computer, a website or current information, if the request asks for something to be done, or if the result gives up.
+
+Respond with ONLY one word: ACCEPT or REJECT`;
+
+    try {
+      const response = await this.orchestrator.chat({
+        messages: [
+          { role: 'system', content: 'You are a task reviewer. Reply with ACCEPT or REJECT.' },
+          { role: 'user', content: reviewPrompt },
+        ],
+        temperature: 0.1,
+      });
+      return /^\W*ACCEPT\b/.test(response.content.trim());
+    } catch (error) {
+      if (isAbortError(error) || currentAbortSignal()?.aborted) throw error;
+      logger.debug(`[Manager] Could not review a tool-free answer: ${error}`);
+      return false;
+    }
   }
 
   /**
