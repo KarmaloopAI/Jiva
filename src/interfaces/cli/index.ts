@@ -67,7 +67,7 @@ async function endSession(agent: IAgent, harness?: { cleanup(): Promise<void> })
   orchestrationLogger.close();
   const logPath = orchestrationLogger.getLogFilePath();
   if (logPath) {
-    logger.info(`\nOrchestration log saved to: ${logPath}`);
+    logger.info(`Orchestration log saved to: ${logPath}`);
   }
 }
 
