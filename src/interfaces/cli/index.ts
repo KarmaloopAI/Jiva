@@ -75,6 +75,10 @@ async function endSession(agent: IAgent, harness?: { cleanup(): Promise<void> })
 function failSession(label: string, error: unknown): never {
   if (error instanceof CliUsageError) {
     console.log(chalk.red(`✗ ${error.message}\n`));
+  } else if (error instanceof Error && error.name === 'ExitPromptError') {
+    // Ctrl+C or end of input at a question.
+    const hint = configManager.isConfigured() ? '' : " Run 'jiva setup' when you're ready.";
+    console.log(chalk.yellow(`\nCancelled.${hint}\n`));
   } else {
     logger.error(label, error);
   }
@@ -130,8 +134,7 @@ program
     try {
       await runSetupWizard();
     } catch (error) {
-      logger.error('Setup failed', error);
-      process.exit(1);
+      failSession('Setup failed', error);
     }
   });
 
@@ -204,8 +207,7 @@ program
         await updateConfiguration();
       }
     } catch (error) {
-      logger.error('Configuration update failed', error);
-      process.exit(1);
+      failSession('Configuration update failed', error);
     }
   });
 

@@ -422,6 +422,8 @@ export async function runSetupWizard(): Promise<void> {
   // 1. Reasoning model
   const { config: reasoningConfig, provider: reasoningProvider } = await setupReasoningModel(collectedKeys);
   configManager.setReasoningModel(reasoningConfig);
+  // Saved together with the model: cancelling a later question must not leave an agent with no tools.
+  configManager.initializeDefaultServers();
   logger.success('Reasoning model configured');
 
   // 2. Multimodal model (optional)
@@ -441,7 +443,6 @@ export async function runSetupWizard(): Promise<void> {
   // 4. MCP Servers
   console.log(chalk.bold('\n● MCP Servers'));
   console.log(chalk.gray('Setting up default MCP servers (filesystem, mcp-shell-server)...\n'));
-  configManager.initializeDefaultServers();
   logger.success('Default MCP servers configured');
 
   // 5. Debug mode
