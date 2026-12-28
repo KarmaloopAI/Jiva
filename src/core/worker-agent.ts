@@ -28,7 +28,7 @@ import {
 } from './tool-scheduler.js';
 import { currentAbortSignal, throwIfAborted } from './abort.js';
 import { ASK_USER_GUIDANCE, ASK_USER_TOOL, ASK_USER_TOOL_NAME, runAskUser, type AskUserHandler } from './ask-user.js';
-import { ToolDeclinedError } from '../utils/errors.js';
+import { ModelError, ToolDeclinedError } from '../utils/errors.js';
 
 /** Max consecutive empty responses before breaking out */
 const MAX_EMPTY_RESPONSES = 4;
@@ -483,6 +483,9 @@ Please complete this subtask and report your findings.`,
         }, useToolCallingFallback);
       } catch (error) {
         throwIfAborted(signal);
+        // No response at all (the client has already retried what is worth retrying):
+        // there is nothing for the model to correct, so the turn ends with this error
+        if (error instanceof ModelError && error.networkCode) throw error;
         // API error (e.g., invalid tool call parameters)
         const errorMsg = error instanceof Error ? error.message : String(error);
         logger.warn(`  [Worker] API error - ${errorMsg.substring(0, 100)}...`);
