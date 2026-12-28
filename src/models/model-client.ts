@@ -193,6 +193,15 @@ export function parseUsage(usage: any): ModelResponse['usage'] {
   };
 }
 
+/**
+ * Connection failures that are usually gone a moment later. Not a refused connection, an unknown
+ * host or a bad certificate (those are setup mistakes), nor the 5-minute headers timeout.
+ */
+const TRANSIENT_NETWORK_CODES = new Set([
+  'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT',
+]);
+const NETWORK_RETRIES = 2;
+
 /** `fetch` says only "fetch failed"; why (refused, unknown host, bad certificate) is in `cause`. */
 function describeFailure(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
@@ -388,6 +397,13 @@ export class ModelClient implements IModel {
         }
 
         // Retry on transient errors: 403 (WAF), 429 (rate limit), 500/502/503/504 (server errors)
+        const code = error instanceof ModelError ? error.networkCode : undefined;
+        if (code && TRANSIENT_NETWORK_CODES.has(code) && attempt < NETWORK_RETRIES) {
+          this._lastRetryWait = 1000 * 2 ** attempt;
+          logger.warn(`Connection to the model failed (${code}), will retry in ${this._lastRetryWait / 1000}s (attempt ${attempt + 2}/${NETWORK_RETRIES + 1})...`);
+          continue;
+        }
+
         if (error instanceof ModelError) {
           const is429 = error.message.includes('(429)');
           const shouldRetry =
@@ -966,7 +982,9 @@ export class ModelClient implements IModel {
 
       throw new ModelError(
         `Failed to communicate with API: ${describeFailure(error)}`,
-        this.config.model
+        this.config.model,
+        undefined,
+        (error as { cause?: { code?: string } } | undefined)?.cause?.code,
       );
     } finally {
       request.dispose();
