@@ -38,11 +38,15 @@ export class EvaluatorHarness {
    *   1. Main agent processes the request.
    *   2. Evaluator validates and guides completion.
    */
-  async run(userMessage: string, evalCtx?: Partial<EvaluationContext>): Promise<HarnessResult> {
+  async run(
+    userMessage: string,
+    evalCtx?: Partial<EvaluationContext>,
+    onEvaluating?: () => void,
+  ): Promise<HarnessResult> {
     const turn = linkedController();
     this.abort = turn.controller;
     try {
-      return await runWithAbortSignal(turn.signal, () => this.runPhases(userMessage, turn.signal, evalCtx));
+      return await runWithAbortSignal(turn.signal, () => this.runPhases(userMessage, turn.signal, evalCtx, onEvaluating));
     } finally {
       turn.dispose();
       if (this.abort === turn.controller) this.abort = undefined;
@@ -53,6 +57,7 @@ export class EvaluatorHarness {
     userMessage: string,
     signal: AbortSignal,
     evalCtx?: Partial<EvaluationContext>,
+    onEvaluating?: () => void,
   ): Promise<HarnessResult> {
     // ── Step 1: Main agent ─────────────────────────────────────────────────
     if (this.verbose) {
@@ -83,6 +88,7 @@ export class EvaluatorHarness {
     };
     let evaluation = stopped as HarnessResult['evaluation'];
     if (!signal.aborted) {
+      onEvaluating?.();
       try {
         evaluation = await this.evaluatorAgent.evaluate(evaluationContext);
       } catch (error) {
