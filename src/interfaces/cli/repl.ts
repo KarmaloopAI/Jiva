@@ -419,7 +419,9 @@ export async function startREPL(options: REPLOptions): Promise<void> {
       if (harness) {
         // ── Harness mode: main agent + evaluator ─────────────────────────
         spinner.text = 'Main agent processing…';
-        const harnessResult = await harness.run(messageToSend);
+        const harnessResult = await harness.run(messageToSend, undefined, () => {
+          spinner.text = 'Evaluator checking…';
+        });
 
         spinner.stop();
         printHarnessResult(harnessResult);
