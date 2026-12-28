@@ -22,6 +22,7 @@ import { stdinKind, firstByteTimeoutMs, readPipedInput, promptWithInput } from '
 import { parseOutputFormat, runResultFromChat, runResultFromHarness, runResultFromError, formatRunResult, type RunResult } from './run-output.js';
 import { logger } from '../../utils/logger.js';
 import { orchestrationLogger } from '../../utils/orchestration-logger.js';
+import { ModelError } from '../../utils/errors.js';
 import { readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
@@ -71,9 +72,12 @@ async function endSession(agent: IAgent, harness?: { cleanup(): Promise<void> })
   }
 }
 
-/** Report a failed chat/run session and exit 1. A usage error gets one line, not a stack trace. */
+/** Report a failed chat/run session and exit 1. Usage and model errors get one line, not a stack trace. */
 function failSession(label: string, error: unknown): never {
   if (error instanceof CliUsageError) {
+    console.log(chalk.red(`✗ ${error.message}\n`));
+  } else if (error instanceof ModelError) {
+    logger.debug(error.stack ?? '');
     console.log(chalk.red(`✗ ${error.message}\n`));
   } else if (error instanceof Error && error.name === 'ExitPromptError') {
     // Ctrl+C or end of input at a question.

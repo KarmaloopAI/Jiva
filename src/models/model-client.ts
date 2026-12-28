@@ -193,6 +193,15 @@ export function parseUsage(usage: any): ModelResponse['usage'] {
   };
 }
 
+/** `fetch` says only "fetch failed"; why (refused, unknown host, bad certificate) is in `cause`. */
+function describeFailure(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  // With several addresses to try (localhost), the cause has a code and no message
+  const cause = error.cause as { message?: string; code?: string } | undefined;
+  const reason = cause?.message || cause?.code;
+  return reason ? `${error.message}: ${reason}` : error.message;
+}
+
 export class ModelClient implements IModel {
   private config: ModelClientConfig;
   /** Timestamps (ms) of requests sent in the trailing rate-limit window. */
@@ -956,7 +965,7 @@ export class ModelClient implements IModel {
       }
 
       throw new ModelError(
-        `Failed to communicate with API: ${error instanceof Error ? error.message : String(error)}`,
+        `Failed to communicate with API: ${describeFailure(error)}`,
         this.config.model
       );
     } finally {
@@ -1020,7 +1029,8 @@ export class ModelClient implements IModel {
       return { success: true, latency };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      logger.error(`Connectivity test failed: ${errorMessage}`);
+      // The caller reports it; logging it here as well showed the same error twice
+      logger.debug(`Connectivity test failed: ${errorMessage}`);
 
       return {
         success: false,

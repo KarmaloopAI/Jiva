@@ -1,5 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { ModelClient, parseUsage, type ModelClientConfig } from './model-client.js';
 import { modelClientConfigFromStored } from './client-config.js';
 import { OPENROUTER_ENDPOINT } from './openrouter.js';
@@ -248,4 +250,23 @@ test('modelClientConfigFromStored carries routing/headers and respects roles', (
   assert.equal(m.defaultMaxTokens, undefined);
   assert.equal(r.stream, undefined);
   assert.equal(modelClientConfigFromStored({ ...stored, stream: true }, 'reasoning').stream, true);
+});
+
+test('a request that never reached the server says why, not only "fetch failed"', async () => {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+
+  const c = client({ endpoint: `http://127.0.0.1:${port}/v1/chat/completions` });
+  const result = await c.testConnectivity();
+  assert.equal(result.success, false);
+  assert.match(result.error!, /fetch failed: connect ECONNREFUSED/);
+});
+
+test('a cause with a code and no message still names the code', async () => {
+  globalThis.fetch = (async () => {
+    throw new TypeError('fetch failed', { cause: Object.assign(new AggregateError([], ''), { code: 'ECONNREFUSED' }) });
+  }) as typeof fetch;
+  await assert.rejects(client().chat({ messages: [{ role: 'user', content: 'x' }] }), /fetch failed: ECONNREFUSED/);
 });
