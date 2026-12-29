@@ -158,6 +158,10 @@ program
         console.log(chalk.gray('Configuration source:'), chalk.white(configPath));
         console.log();
         
+        if (!config.models?.reasoning) {
+          console.log(chalk.yellow('No reasoning model configured. Run'), chalk.cyan('jiva setup'), '\n');
+        }
+
         if (config.models?.reasoning) {
           console.log(chalk.bold('Reasoning Model:'));
           console.log(chalk.gray('  Endpoint:'), config.models.reasoning.endpoint);

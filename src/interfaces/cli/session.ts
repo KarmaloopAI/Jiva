@@ -20,6 +20,7 @@ import type { CodeModeConfig, ToolExecutionConfig } from '../../core/config.js';
 import { createModelClient } from '../../models/model-client.js';
 import { modelClientConfigFromStored } from '../../models/client-config.js';
 import { ModelOrchestrator } from '../../models/orchestrator.js';
+import { describeModelFailure, modelFailureHint } from '../../models/error-message.js';
 import { MCPServerManager } from '../../mcp/server-manager.js';
 import { WorkspaceManager } from '../../core/workspace.js';
 import { ConversationManager } from '../../core/conversation-manager.js';
@@ -335,7 +336,10 @@ async function connectModels(models: LoadedConfig['models']): Promise<ModelOrche
     console.log(chalk.red('✗ Reasoning model connection failed'));
     console.log(chalk.gray(`  Endpoint: ${reasoningModelConfig.endpoint}`));
     console.log(chalk.gray(`  Model: ${reasoningModelConfig.defaultModel}`));
-    console.log(chalk.red(`  Error: ${reasoningTest.error}\n`));
+    const failure = reasoningTest.error ?? 'unknown error';
+    console.log(chalk.red(`  Error: ${describeModelFailure(failure)}\n`));
+    const hint = modelFailureHint(failure);
+    if (hint) console.log(chalk.yellow(hint));
     console.log(chalk.yellow('Please check your configuration with:'), chalk.cyan('jiva config\n'));
     process.exit(1);
   }
@@ -344,7 +348,7 @@ async function connectModels(models: LoadedConfig['models']): Promise<ModelOrche
   if (multimodalModel && multimodalTest) {
     if (!multimodalTest.success) {
       console.log(chalk.yellow('⚠ Multimodal model connection failed (continuing without vision support)'));
-      console.log(chalk.gray(`  Error: ${multimodalTest.error}`));
+      console.log(chalk.gray(`  Error: ${describeModelFailure(multimodalTest.error ?? 'unknown error')}`));
       multimodalModel = undefined;
     } else {
       say(chalk.green(`✓ Multimodal model connected (${multimodalTest.latency}ms)`));
@@ -354,7 +358,7 @@ async function connectModels(models: LoadedConfig['models']): Promise<ModelOrche
   if (toolCallingModel && toolCallingTest) {
     if (!toolCallingTest.success) {
       console.log(chalk.yellow('⚠ Tool-calling model connection failed (continuing without dedicated tool-call model)'));
-      console.log(chalk.gray(`  Error: ${toolCallingTest.error}`));
+      console.log(chalk.gray(`  Error: ${describeModelFailure(toolCallingTest.error ?? 'unknown error')}`));
       toolCallingModel = undefined;
     } else {
       say(chalk.green(`✓ Tool-calling model connected (${toolCallingTest.latency}ms) — primary for tool calls`));
