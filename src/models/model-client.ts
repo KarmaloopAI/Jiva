@@ -790,21 +790,6 @@ export class ModelClient implements IModel {
         logger.error(`API Error Response (${response.status}):`, errorText);
         logger.debug('Request that failed:', JSON.stringify(requestBody, null, 2));
 
-        // Write failing request to file for debugging
-        if (response.status === 403) {
-          try {
-            const fs = await import('fs');
-            const debugPath = '/tmp/jiva_failed_request.json';
-            await fs.promises.writeFile(
-              debugPath,
-              JSON.stringify(requestBody, null, 2)
-            );
-            logger.warn(`Failing request saved to: ${debugPath}`);
-          } catch (e) {
-            // Ignore file write errors
-          }
-        }
-
         // Standard RFC 6585 header — either delay-seconds ("30") or an HTTP-date.
         // Captured here (not just parsed out of the message text later) so the
         // retry logic works uniformly across providers regardless of whether
