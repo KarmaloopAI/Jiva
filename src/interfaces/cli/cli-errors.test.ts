@@ -114,11 +114,9 @@ test('a model that fails during a --code run is a failed run, not an answer', as
   });
 });
 
-test('a workspace that does not exist is one line', async () => {
-  await expiringModel(async (config) => {
-    const run = await jiva((dir) => ['run', 'hi', '-w', join(dir, 'none'), '--config', configFile(dir, config)]);
-    assert.equal(run.status, 1);
-    assert.match(run.stderr, /Workspace directory does not exist: /);
-    assert.doesNotMatch(run.stderr, /\n\s+at /);
-  });
+test('a workspace that does not exist is one line, before anything is contacted or started', async () => {
+  const run = await jiva((dir) => ['run', 'hi', '-w', join(dir, 'none'), '--config', configFile(dir, unreachable)]);
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /Workspace directory does not exist or is not a folder: /);
+  assert.doesNotMatch(run.stderr, /connection failed|\n\s+at /);
 });

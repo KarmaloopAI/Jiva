@@ -602,6 +602,11 @@ export async function createSession(options: SessionOptions, { interactive }: { 
 
   const extraDirs = resolveAddDirs(options.addDir);
 
+  // Before the model check and the MCP servers: a mistyped path should fail at once.
+  if (!isDirectory(workspaceDir)) {
+    throw new CliUsageError(`Workspace directory does not exist or is not a folder: ${resolve(workspaceDir)}`);
+  }
+
   const orchestrator = await connectModels(config.models);
 
   const mcpServers = config.mcpServers;
