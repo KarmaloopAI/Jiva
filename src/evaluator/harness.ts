@@ -105,6 +105,7 @@ export class EvaluatorHarness {
 
     return {
       mainAgentResponse: mainResponse.content,
+      mainAgentStopReason: mainResponse.stopReason,
       mainAgentIterations: mainResponse.iterations,
       evaluation,
       mainAgentTokenUsage: this.mainAgent.getTokenUsage(),

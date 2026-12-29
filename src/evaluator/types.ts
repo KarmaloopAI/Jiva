@@ -85,6 +85,8 @@ export interface HarnessOptions {
 export interface HarnessResult {
   /** Final response text from the main agent (from its last chat() call). */
   mainAgentResponse: string;
+  /** Why the main agent's turn ended, when it says. */
+  mainAgentStopReason?: string;
   /** Total LLM iterations the main agent used across all its chat() calls. */
   mainAgentIterations: number;
   /** Evaluation outcome after the evaluator ran. */

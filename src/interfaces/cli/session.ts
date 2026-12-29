@@ -9,7 +9,7 @@
  * command only.
  */
 
-import { Command } from 'commander';
+import { Command, InvalidArgumentError } from 'commander';
 import chalk from 'chalk';
 import inquirer from 'inquirer';
 import { existsSync, statSync } from 'fs';
@@ -71,6 +71,11 @@ function collectRepeated(value: string, previous?: string[]): string[] {
   return [...(previous ?? []), value];
 }
 
+function wholeNumberFromOne(value: string): number {
+  if (!/^\d+$/.test(value) || Number(value) < 1) throw new InvalidArgumentError('Give a whole number, 1 or more.');
+  return Number(value);
+}
+
 /** Add the options `jiva chat` and `jiva run` share. */
 export function addSessionOptions(cmd: Command): Command {
   return cmd
@@ -85,8 +90,8 @@ export function addSessionOptions(cmd: Command): Command {
     .option('--ask', 'Before each call that can change files or run commands, show it and ask (jiva chat)')
     .option('-q, --quiet', 'Print only the answer, warnings and errors: no progress log lines')
     .option('--debug', 'Enable debug mode')
-    .option('-t, --temperature <value>', 'Model temperature (0-1)', parseFloat)
-    .option('--max-iterations <number>', 'Maximum agent iterations', parseInt)
+    .option('-t, --temperature <value>', 'No effect yet: accepted so existing scripts keep working', parseFloat)
+    .option('--max-iterations <number>', 'Maximum agent iterations', wholeNumberFromOne)
     .option('--code', 'Enable code mode (single-loop agent + LSP integration)')
     .option('--no-lsp', 'Disable LSP in code mode')
     .option('--mcp <names>', 'Comma-separated MCP server names to include in code mode (e.g. --mcp browser,postgres). Servers with codeMode:true in config are included automatically.')
@@ -95,7 +100,7 @@ export function addSessionOptions(cmd: Command): Command {
       '--harness <type>',
       'Run in harness mode. "evaluator" pairs a supervisor agent that validates task completion and nudges the main agent when gaps are found.',
     )
-    .option('--max-tool-calls <number>', 'Maximum tool calls per subtask', parseInt)
+    .option('--max-tool-calls <number>', 'No effect yet: accepted so existing scripts keep working', parseInt)
     .option('--condensing-threshold <number>', 'Condensing threshold for agent', parseInt);
 }
 
@@ -107,6 +112,9 @@ function say(...args: unknown[]): void {
 
 /** An error whose message is meant for the person at the terminal, without a stack trace. */
 export class CliUsageError extends Error {}
+
+/** The reasoning model failed the startup check. The details are already printed. */
+export class ModelConnectionError extends CliUsageError {}
 
 // ── Resuming ────────────────────────────────────────────────────────────────
 
@@ -248,6 +256,23 @@ interface LoadedConfig {
   debug: boolean;
 }
 
+async function readConfigFile(path: string): Promise<any> {
+  let text: string;
+  try {
+    text = await readFile(path, 'utf-8');
+  } catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
+    throw new CliUsageError(`Cannot read the --config file ${path}: ${missing ? 'no such file' : (error as Error).message}.`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    // Only the position: Node's message can quote the file, API keys included.
+    const where = (error as Error).message.match(/\(line \d+ column \d+\)/)?.[0];
+    throw new CliUsageError(`The --config file ${path} is not valid JSON${where ? ` ${where}` : ''}.`);
+  }
+}
+
 /**
  * The configuration for this session: the --config file when given (falling
  * back to ~/.jiva for the sections it leaves out), otherwise ~/.jiva/config.json.
@@ -256,7 +281,7 @@ interface LoadedConfig {
 async function loadSessionConfig(options: SessionOptions, interactive: boolean): Promise<LoadedConfig> {
   if (options.config) {
     say(chalk.gray(`Loading configuration from: ${options.config}\n`));
-    const file = JSON.parse(await readFile(options.config, 'utf-8'));
+    const file = await readConfigFile(options.config);
     return {
       models: file.models ?? {},
       mcpServers: file.mcpServers ?? {},
@@ -341,7 +366,7 @@ async function connectModels(models: LoadedConfig['models']): Promise<ModelOrche
     const hint = modelFailureHint(failure);
     if (hint) console.log(chalk.yellow(hint));
     console.log(chalk.yellow('Please check your configuration with:'), chalk.cyan('jiva config\n'));
-    process.exit(1);
+    throw new ModelConnectionError(`Reasoning model connection failed: ${describeModelFailure(failure)}`);
   }
   say(chalk.green(`✓ Reasoning model connected (${reasoningTest.latency}ms)`));
 
@@ -517,6 +542,10 @@ export async function createSession(options: SessionOptions, { interactive }: { 
 
   quiet = !!options.quiet && !options.debug;
   logger.setQuiet(quiet);
+
+  for (const [flag, value] of [['--temperature', options.temperature], ['--max-tool-calls', options.maxToolCalls]] as const) {
+    if (value !== undefined) console.log(chalk.yellow(`⚠ ${flag} has no effect yet; continuing without it.`));
+  }
 
   const config = await loadSessionConfig(options, interactive);
   config.models = withReasoningModel(config.models, options.model);

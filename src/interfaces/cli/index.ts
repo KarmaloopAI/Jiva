@@ -10,7 +10,7 @@ import inquirer from 'inquirer';
 import { configManager, ConfigManager } from '../../core/config.js';
 import { runSetupWizard, updateConfiguration } from './setup-wizard.js';
 import { startREPL, showPlan, approvedPlanMessage, printHarnessResult } from './repl.js';
-import { addSessionOptions, createSession, resumeCommand, CliUsageError, type SessionOptions } from './session.js';
+import { addSessionOptions, createSession, resumeCommand, CliUsageError, ModelConnectionError, type SessionOptions } from './session.js';
 import type { IAgent } from '../../core/agent-interface.js';
 import { runChecks, formatChecks, exitCode, whichOnPath, dirIsWritable, summarize, type DoctorDeps } from './doctor.js';
 import { createModelClient } from '../../models/model-client.js';
@@ -19,10 +19,10 @@ import { MCPClient } from '../../mcp/client.js';
 import { existsSync } from 'fs';
 import { argvWithDefaultCommand } from './argv.js';
 import { stdinKind, firstByteTimeoutMs, readPipedInput, promptWithInput } from './stdin.js';
-import { parseOutputFormat, runResultFromChat, runResultFromHarness, runResultFromError, formatRunResult, type RunResult } from './run-output.js';
+import { parseOutputFormat, runResultFromChat, runResultFromHarness, runResultFromError, formatRunResult, modelFailureOf, type RunResult } from './run-output.js';
 import { logger } from '../../utils/logger.js';
 import { orchestrationLogger } from '../../utils/orchestration-logger.js';
-import { ModelError } from '../../utils/errors.js';
+import { ModelError, WorkspaceError } from '../../utils/errors.js';
 import { readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
@@ -72,11 +72,13 @@ async function endSession(agent: IAgent, harness?: { cleanup(): Promise<void> })
   }
 }
 
-/** Report a failed chat/run session and exit 1. Usage and model errors get one line, not a stack trace. */
+/** Report a failed chat/run session and exit 1. Usage, model and workspace errors get one line, not a stack trace. */
 function failSession(label: string, error: unknown): never {
-  if (error instanceof CliUsageError) {
+  if (error instanceof ModelConnectionError) {
+    // Already reported, with the endpoint and a hint.
+  } else if (error instanceof CliUsageError) {
     console.log(chalk.red(`✗ ${error.message}\n`));
-  } else if (error instanceof ModelError) {
+  } else if (error instanceof ModelError || error instanceof WorkspaceError) {
     logger.debug(error.stack ?? '');
     console.log(chalk.red(`✗ ${error.message}\n`));
   } else if (error instanceof Error && error.name === 'ExitPromptError') {
@@ -479,11 +481,15 @@ addSessionOptions(
     }
 
     let runResult: RunResult | null = null;
+    let modelFailure: string | undefined;
     if (message !== null && harness) {
       logger.info('Executing prompt (evaluator harness)...');
       const harnessResult = await harness.run(message);
       if (json) runResult = runResultFromHarness(harnessResult, null);
-      else printHarnessResult(harnessResult, toStdout);
+      else {
+        modelFailure = modelFailureOf(harnessResult.mainAgentResponse, harnessResult.mainAgentStopReason);
+        if (!modelFailure) printHarnessResult(harnessResult, toStdout);
+      }
     } else if (message !== null && json) {
       runResult = runResultFromChat(await agent.chat(message), null);
     } else if (message !== null) {
@@ -491,7 +497,8 @@ addSessionOptions(
       const response = await agent.chat(message);
 
       const { formatForCLI } = await import('../../utils/markdown.js');
-      toStdout('\n' + formatForCLI(response.content) + '\n');
+      modelFailure = modelFailureOf(response.content, response.stopReason);
+      if (!modelFailure) toStdout('\n' + formatForCLI(response.content) + '\n');
 
       if (response.toolsUsed.length > 0) {
         logger.info(`Tools used: ${response.toolsUsed.join(', ')}`);
@@ -503,13 +510,14 @@ addSessionOptions(
     }
 
     await endSession(agent, harness);
+    if (modelFailure) console.error(chalk.red(`✗ ${modelFailure}\n`));
 
     if (json) {
       // The conversation id exists once the session is saved. A plan that was not
       // carried out is an answer-less success.
       sessionId = agent.getConversationManager()?.getCurrentConversationId() ?? null;
       const final = runResult ?? { ok: true, result: '', sessionId, toolsUsed: [], iterations: 0 };
-      process.stdout.write(formatRunResult({ ...final, sessionId }), () => process.exit(0));
+      process.stdout.write(formatRunResult({ ...final, sessionId }), () => process.exit(final.ok ? 0 : 1));
       return;
     }
 
@@ -520,7 +528,7 @@ addSessionOptions(
 
     // Explicit exit: CodeAgent keeps LSP child-process streams alive which
     // prevent the event loop from draining naturally after cleanup.
-    process.exit(0);
+    process.exit(modelFailure ? 1 : 0);
   } catch (error) {
     if (json) {
       process.stdout.write(formatRunResult(runResultFromError(error, sessionId)), () => process.exit(1));

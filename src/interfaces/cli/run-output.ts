@@ -7,6 +7,7 @@
 import type { AgentChatResponse } from '../../core/agent-interface.js';
 import type { HarnessResult } from '../../evaluator/types.js';
 import { CliUsageError } from './session.js';
+import { describeModelFailure } from '../../models/error-message.js';
 
 export type OutputFormat = 'text' | 'json';
 
@@ -33,10 +34,17 @@ export interface RunResult {
   evaluation?: { passed: boolean; nudgesSent: number; cyclesRan: number };
 }
 
+/** Why the model could not be used, when that is how the turn ended (code mode answers with the error). */
+export function modelFailureOf(content: string, stopReason: string | undefined): string | undefined {
+  return stopReason === 'model-error' ? describeModelFailure(content.replace(/^Error: /, '')) : undefined;
+}
+
 export function runResultFromChat(response: AgentChatResponse, sessionId: string | null): RunResult {
+  const error = modelFailureOf(response.content, response.stopReason);
   return {
-    ok: true,
-    result: response.content,
+    ok: !error,
+    result: error ? '' : response.content,
+    ...(error && { error }),
     sessionId,
     toolsUsed: response.toolsUsed,
     iterations: response.iterations,
@@ -47,9 +55,11 @@ export function runResultFromChat(response: AgentChatResponse, sessionId: string
 
 export function runResultFromHarness(harness: HarnessResult, sessionId: string | null): RunResult {
   const ev = harness.evaluation;
+  const error = modelFailureOf(harness.mainAgentResponse, harness.mainAgentStopReason);
   return {
-    ok: true,
-    result: harness.mainAgentResponse,
+    ok: !error,
+    result: error ? '' : harness.mainAgentResponse,
+    ...(error && { error }),
     sessionId,
     toolsUsed: [],
     iterations: harness.mainAgentIterations,
@@ -61,7 +71,7 @@ export function runResultFromError(error: unknown, sessionId: string | null = nu
   return {
     ok: false,
     result: '',
-    error: error instanceof Error ? error.message : String(error),
+    error: describeModelFailure(error instanceof Error ? error.message : String(error)),
     sessionId,
     toolsUsed: [],
     iterations: 0,

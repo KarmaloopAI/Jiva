@@ -63,7 +63,7 @@ export interface AgentResponse {
    *   'max-iterations' — the step limit was hit before finishing (caller may offer to continue).
    *   'stopped'        — the user cooperatively stopped the run.
    */
-  stopReason?: 'completed' | 'max-iterations' | 'stopped';
+  stopReason?: 'completed' | 'max-iterations' | 'stopped' | 'model-error';
   /** Wall-clock breakdown of the turn — where the time went. */
   timing?: TurnTiming;
   /**
@@ -1076,6 +1076,7 @@ ${directive ? `\n${directive}` : ''}`;
         consecutiveApiErrors++;
         if (consecutiveApiErrors >= MAX_CONSECUTIVE_API_ERRORS) {
           finalContent = `Error: ${msg}`;
+          stopReason = 'model-error';
           break;
         }
         // Non-fatal: log and let the next iteration try again
