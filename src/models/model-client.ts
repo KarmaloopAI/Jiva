@@ -787,7 +787,8 @@ export class ModelClient implements IModel {
 
       if (!response.ok) {
         const errorText = await response.text();
-        logger.error(`API Error Response (${response.status}):`, errorText);
+        // Debug only: the thrown error carries the body, and whoever handles it reports it.
+        logger.debug(`API Error Response (${response.status}):`, errorText);
         logger.debug('Request that failed:', JSON.stringify(requestBody, null, 2));
 
         // Write failing request to file for debugging

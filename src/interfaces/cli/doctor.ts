@@ -10,6 +10,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { JivaConfig, MCPServerConfig, ModelConfig } from '../../core/config.js';
+import { describeModelFailure } from '../../models/error-message.js';
 
 export type CheckStatus = 'ok' | 'warn' | 'fail';
 
@@ -119,7 +120,7 @@ async function checkModel(
   if (result.success) {
     if (name) checks.push({ id, label, status: 'ok', detail: `${summary}; key set, answered in ${result.latency ?? '?'}ms` });
   } else {
-    const err = redact(oneLine(result.error ?? 'unknown error'), [m.apiKey]);
+    const err = redact(oneLine(describeModelFailure(result.error ?? 'unknown error')), [m.apiKey]);
     checks.push({
       id, label, status: badStatus, detail: `${summary}; ${err}`,
       hint: 'Check the key, the endpoint and your network. `jiva config --show` prints what is saved.',
