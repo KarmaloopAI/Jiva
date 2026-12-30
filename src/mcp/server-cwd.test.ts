@@ -68,6 +68,14 @@ test('outside $HOME, only folders in the workspace are entered', () => {
   assert.equal(shellCallArgs({ command: 'ls', workingDir: home }, project, home, 'linux').workingDir, home);
 });
 
+test('outside $HOME, a path with a backslash is never put in a command', () => {
+  const home = resolve('/home/me');
+  const project = resolve('/srv/project');
+  const call = shellCallArgs({ command: 'ls', workingDir: "a\\'; touch x #" }, project, home, 'linux');
+  assert.equal(call.command, 'ls');
+  assert.equal(call.workingDir, resolve(project, "a\\'; touch x #"));
+});
+
 test('on Windows a workspace outside the home folder is left to the server', () => {
   const call = { command: 'dir' };
   assert.equal(shellCallArgs(call, resolve('/srv/project'), resolve('/home/me'), 'win32'), call);
