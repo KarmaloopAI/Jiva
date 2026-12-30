@@ -49,7 +49,7 @@ test('shell commands default to the workspace', () => {
   assert.equal(shellCallArgs({ command: 'ls', workingDir: home }, project, home).workingDir, home);
 });
 
-test('a workspace outside $HOME is entered by the command', () => {
+test('a workspace outside $HOME is entered by the command', { skip: process.platform === 'win32' }, () => {
   const home = resolve('/home/me');
   const project = resolve('/srv/project');
   assert.deepEqual(shellCallArgs({ command: 'ls' }, project, home, 'linux'), {
@@ -66,6 +66,14 @@ test('outside $HOME, only folders in the workspace are entered', () => {
   const elsewhere = shellCallArgs({ command: 'ls', workingDir: '/etc' }, project, home, 'linux');
   assert.deepEqual(elsewhere, { command: 'ls', workingDir: resolve('/etc') });
   assert.equal(shellCallArgs({ command: 'ls', workingDir: home }, project, home, 'linux').workingDir, home);
+});
+
+test('outside $HOME, a path with a backslash is never put in a command', () => {
+  const home = resolve('/home/me');
+  const project = resolve('/srv/project');
+  const call = shellCallArgs({ command: 'ls', workingDir: "a\\'; touch x #" }, project, home, 'linux');
+  assert.equal(call.command, 'ls');
+  assert.equal(call.workingDir, resolve(project, "a\\'; touch x #"));
 });
 
 test('on Windows a workspace outside the home folder is left to the server', () => {

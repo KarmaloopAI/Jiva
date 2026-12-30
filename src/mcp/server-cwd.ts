@@ -49,7 +49,8 @@ export function shellCallArgs(
   if (isInside(home, root) || isInside(home, target)) return { ...args, workingDir: target };
   if (platform === 'win32' || typeof args?.command !== 'string') return args;
   // Elsewhere outside $HOME: let the server refuse it, as it would by name.
-  if (!isInside(root, target)) return { ...args, workingDir: target };
+  // fish reads backslashes inside single quotes, so such a path cannot be quoted for every shell.
+  if (!isInside(root, target) || target.includes('\\')) return { ...args, workingDir: target };
   const { workingDir: _, ...rest } = args;
   const quoted = `'${target.replace(/'/g, `'\\''`)}'`;
   return { ...rest, command: `cd ${quoted} || exit 1\n${args.command}` };
