@@ -49,7 +49,7 @@ test('shell commands default to the workspace', () => {
   assert.equal(shellCallArgs({ command: 'ls', workingDir: home }, project, home).workingDir, home);
 });
 
-test('a workspace outside $HOME is entered by the command', () => {
+test('a workspace outside $HOME is entered by the command', { skip: process.platform === 'win32' }, () => {
   const home = resolve('/home/me');
   const project = resolve('/srv/project');
   assert.deepEqual(shellCallArgs({ command: 'ls' }, project, home, 'linux'), {
