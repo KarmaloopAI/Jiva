@@ -148,7 +148,7 @@ export async function installSkillFile(
     try {
       await fs.access(finalSkillPath);
       throw new Error(
-        `Skill ${metadata.name} already exists in ${personaName}. Remove it first or use --force.`
+        `Skill ${metadata.name} already exists in ${personaName}. Remove it first.`
       );
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
