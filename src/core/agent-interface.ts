@@ -40,7 +40,7 @@ export interface AgentChatResponse {
    * sets 'max-iterations' when the step limit was hit before finishing, so the CLI
    * can offer the user the option to continue.
    */
-  stopReason?: 'completed' | 'max-iterations' | 'stopped';
+  stopReason?: 'completed' | 'max-iterations' | 'stopped' | 'model-error';
 }
 
 export interface IAgent {

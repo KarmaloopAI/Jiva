@@ -23,6 +23,8 @@ export class ModelError extends JivaError {
      * message body, which only some providers (e.g. Groq) include.
      */
     public retryAfterMs?: number,
+    /** The socket or DNS error code when the request failed without an HTTP response. */
+    public networkCode?: string,
   ) {
     super(message, 'MODEL_ERROR');
     this.name = 'ModelError';
@@ -35,6 +37,9 @@ export class MCPError extends JivaError {
     this.name = 'MCPError';
   }
 }
+
+/** The user said no to a tool call (`--ask`). */
+export class ToolDeclinedError extends MCPError {}
 
 export class WorkspaceError extends JivaError {
   constructor(message: string) {

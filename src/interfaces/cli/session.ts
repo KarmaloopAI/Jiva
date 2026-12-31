@@ -9,8 +9,9 @@
  * command only.
  */
 
-import { Command } from 'commander';
+import { Command, InvalidArgumentError } from 'commander';
 import chalk from 'chalk';
+import inquirer from 'inquirer';
 import { existsSync, statSync } from 'fs';
 import { readFile } from 'fs/promises';
 import { basename, parse, resolve } from 'path';
@@ -19,6 +20,7 @@ import type { CodeModeConfig, ToolExecutionConfig } from '../../core/config.js';
 import { createModelClient } from '../../models/model-client.js';
 import { modelClientConfigFromStored } from '../../models/client-config.js';
 import { ModelOrchestrator } from '../../models/orchestrator.js';
+import { describeModelFailure, modelFailureHint } from '../../models/error-message.js';
 import { MCPServerManager } from '../../mcp/server-manager.js';
 import { WorkspaceManager } from '../../core/workspace.js';
 import { ConversationManager } from '../../core/conversation-manager.js';
@@ -32,6 +34,7 @@ import type { SavedConversation } from '../../storage/types.js';
 // values, which tsx (the test runner) cannot load.
 import { createLocalProvider } from '../../storage/factory.js';
 import { logger, LogLevel } from '../../utils/logger.js';
+import { Approvals, type Approver } from '../../core/approval.js';
 import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE, SHELL_MCP_PACKAGE } from '../../utils/platform.js';
 import { runSetupWizard } from './setup-wizard.js';
 
@@ -40,11 +43,16 @@ export interface SessionOptions {
   config?: string;
   workspace?: string;
   directive?: string;
-  resume?: string;
+  /** true when --resume is given without an id. */
+  resume?: string | boolean;
   continue?: boolean;
   model?: string;
   addDir?: string[];
   quiet?: boolean;
+  /** Only let the agent use tools that change nothing. */
+  readOnly?: boolean;
+  /** Ask before each tool call that can change something. */
+  ask?: boolean;
   debug?: boolean;
   temperature?: number;
   maxIterations?: number;
@@ -63,20 +71,27 @@ function collectRepeated(value: string, previous?: string[]): string[] {
   return [...(previous ?? []), value];
 }
 
+function wholeNumberFromOne(value: string): number {
+  if (!/^\d+$/.test(value) || Number(value) < 1) throw new InvalidArgumentError('Give a whole number, 1 or more.');
+  return Number(value);
+}
+
 /** Add the options `jiva chat` and `jiva run` share. */
 export function addSessionOptions(cmd: Command): Command {
   return cmd
     .option('-c, --config <path>', 'Path to configuration JSON file (used instead of ~/.jiva/config.json)')
     .option('-w, --workspace <path>', "Workspace directory (default: the current directory; a resumed conversation's own workspace)")
     .option('-d, --directive <path>', 'Path to jiva-directive.md file')
-    .option('--resume <id>', 'Continue a saved conversation: its id, with or without ".json" (see /list in chat)')
+    .option('--resume [id]', 'Continue a saved conversation: its id, with or without ".json". Without an id, jiva chat lists them to pick from')
     .option('--continue', "Continue the most recent saved conversation for this workspace (the current directory unless -w is given)")
     .option('--model <name>', 'Use this reasoning model for the session instead of the configured one (same endpoint and API key)')
     .option('--add-dir <path>', 'Also let the agent read and write files in this directory, besides your user folder and the workspace (repeatable)', collectRepeated)
+    .option('--read-only', 'The agent can read and search but not change files or run commands. MCP tools are used only if their server marks them read-only')
+    .option('--ask', 'Before each call that can change files or run commands, show it and ask (jiva chat)')
     .option('-q, --quiet', 'Print only the answer, warnings and errors: no progress log lines')
     .option('--debug', 'Enable debug mode')
-    .option('-t, --temperature <value>', 'Model temperature (0-1)', parseFloat)
-    .option('--max-iterations <number>', 'Maximum agent iterations', parseInt)
+    .option('-t, --temperature <value>', 'No effect yet: accepted so existing scripts keep working', parseFloat)
+    .option('--max-iterations <number>', 'Maximum agent iterations', wholeNumberFromOne)
     .option('--code', 'Enable code mode (single-loop agent + LSP integration)')
     .option('--no-lsp', 'Disable LSP in code mode')
     .option('--mcp <names>', 'Comma-separated MCP server names to include in code mode (e.g. --mcp browser,postgres). Servers with codeMode:true in config are included automatically.')
@@ -85,7 +100,7 @@ export function addSessionOptions(cmd: Command): Command {
       '--harness <type>',
       'Run in harness mode. "evaluator" pairs a supervisor agent that validates task completion and nudges the main agent when gaps are found.',
     )
-    .option('--max-tool-calls <number>', 'Maximum tool calls per subtask', parseInt)
+    .option('--max-tool-calls <number>', 'No effect yet: accepted so existing scripts keep working', parseInt)
     .option('--condensing-threshold <number>', 'Condensing threshold for agent', parseInt);
 }
 
@@ -97,6 +112,9 @@ function say(...args: unknown[]): void {
 
 /** An error whose message is meant for the person at the terminal, without a stack trace. */
 export class CliUsageError extends Error {}
+
+/** The reasoning model failed the startup check. The details are already printed. */
+export class ModelConnectionError extends CliUsageError {}
 
 // ── Resuming ────────────────────────────────────────────────────────────────
 
@@ -142,6 +160,66 @@ export async function findLatestConversation(storage: StorageProvider, workspace
   return saved;
 }
 
+export interface ConversationChoice {
+  name: string;
+  /** The conversation id; empty for Cancel. */
+  value: string;
+}
+
+/** Asks which conversation to resume; resolves to '' when the person backs out. */
+export type AskConversation = (choices: ConversationChoice[]) => Promise<string>;
+
+function oneLine(text: string, max: number): string {
+  // Titles come from message text: keep control characters away from the terminal.
+  const clean = text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+/**
+ * Saved conversations to pick from: those of `workspace` first, then the rest
+ * with the folder they belong to, each group newest first.
+ */
+export async function conversationChoices(storage: StorageProvider, workspace: string): Promise<ConversationChoice[]> {
+  const wanted = resolve(workspace);
+  const here = (c: { workspace?: string }) => !!c.workspace && resolve(c.workspace) === wanted;
+  const all = await storage.listConversations();
+  return [...all.filter(here), ...all.filter(c => !here(c))].map(c => {
+    const code = c.type === 'code' ? ' [code]' : '';
+    const folder = here(c) || !c.workspace ? '' : ` in ${oneLine(c.workspace, 200)}`;
+    return {
+      name: `${oneLine(c.title || 'Untitled conversation', 50)}${code} (${new Date(c.updated).toLocaleString()}, ${c.messageCount} messages)${folder}`,
+      value: c.id,
+    };
+  });
+}
+
+async function askInTerminal(choices: ConversationChoice[]): Promise<string> {
+  try {
+    const { id } = await inquirer.prompt([
+      { type: 'list', name: 'id', message: 'Resume which conversation?', choices, pageSize: 10, loop: false },
+    ]);
+    return id;
+  } catch (error) {
+    if ((error as Error).name === 'ExitPromptError') return ''; // Ctrl+C
+    throw error;
+  }
+}
+
+/** `--resume` without an id: let the person pick a saved conversation. */
+export async function pickSavedConversation(
+  storage: StorageProvider,
+  workspace: string,
+  ask: AskConversation = askInTerminal,
+): Promise<SavedConversation> {
+  const choices = await conversationChoices(storage, workspace);
+  if (choices.length === 0) {
+    throw new CliUsageError('No saved conversations to resume yet. Start one with jiva chat.');
+  }
+  const id = await ask([...choices, { name: 'Cancel', value: '' }]);
+  if (!id) throw new CliUsageError('No conversation picked.');
+  return findSavedConversation(storage, id);
+}
+
 function quoteForShell(value: string): string {
   return /^[A-Za-z0-9_./:=@%+-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
 }
@@ -155,14 +233,16 @@ function quoteForShell(value: string): string {
  */
 export function resumeCommand(
   agent: IAgent,
-  options: Pick<SessionOptions, 'config'> = {},
+  options: Pick<SessionOptions, 'config' | 'readOnly' | 'ask'> = {},
   command: 'chat' | 'run' = 'chat',
 ): string | null {
   const id = agent.getConversationManager()?.getCurrentConversationId();
   if (!id) return null;
   const config = options.config ? ` --config ${quoteForShell(resolve(options.config))}` : '';
   const prompt = command === 'run' ? ' "<next prompt>"' : '';
-  return `jiva ${command} --resume ${quoteForShell(id)}${config}${prompt}`;
+  const readOnly = options.readOnly ? ' --read-only' : '';
+  const ask = options.ask && command === 'chat' ? ' --ask' : '';
+  return `jiva ${command} --resume ${quoteForShell(id)}${config}${readOnly}${ask}${prompt}`;
 }
 
 // ── Configuration ───────────────────────────────────────────────────────────
@@ -176,6 +256,23 @@ interface LoadedConfig {
   debug: boolean;
 }
 
+async function readConfigFile(path: string): Promise<any> {
+  let text: string;
+  try {
+    text = await readFile(path, 'utf-8');
+  } catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
+    throw new CliUsageError(`Cannot read the --config file ${path}: ${missing ? 'no such file' : (error as Error).message}.`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    // Only the position: Node's message can quote the file, API keys included.
+    const where = (error as Error).message.match(/\(line \d+ column \d+\)/)?.[0];
+    throw new CliUsageError(`The --config file ${path} is not valid JSON${where ? ` ${where}` : ''}.`);
+  }
+}
+
 /**
  * The configuration for this session: the --config file when given (falling
  * back to ~/.jiva for the sections it leaves out), otherwise ~/.jiva/config.json.
@@ -184,7 +281,7 @@ interface LoadedConfig {
 async function loadSessionConfig(options: SessionOptions, interactive: boolean): Promise<LoadedConfig> {
   if (options.config) {
     say(chalk.gray(`Loading configuration from: ${options.config}\n`));
-    const file = JSON.parse(await readFile(options.config, 'utf-8'));
+    const file = await readConfigFile(options.config);
     return {
       models: file.models ?? {},
       mcpServers: file.mcpServers ?? {},
@@ -264,16 +361,19 @@ async function connectModels(models: LoadedConfig['models']): Promise<ModelOrche
     console.log(chalk.red('✗ Reasoning model connection failed'));
     console.log(chalk.gray(`  Endpoint: ${reasoningModelConfig.endpoint}`));
     console.log(chalk.gray(`  Model: ${reasoningModelConfig.defaultModel}`));
-    console.log(chalk.red(`  Error: ${reasoningTest.error}\n`));
+    const failure = reasoningTest.error ?? 'unknown error';
+    console.log(chalk.red(`  Error: ${describeModelFailure(failure)}\n`));
+    const hint = modelFailureHint(failure);
+    if (hint) console.log(chalk.yellow(hint));
     console.log(chalk.yellow('Please check your configuration with:'), chalk.cyan('jiva config\n'));
-    process.exit(1);
+    throw new ModelConnectionError(`Reasoning model connection failed: ${describeModelFailure(failure)}`);
   }
   say(chalk.green(`✓ Reasoning model connected (${reasoningTest.latency}ms)`));
 
   if (multimodalModel && multimodalTest) {
     if (!multimodalTest.success) {
       console.log(chalk.yellow('⚠ Multimodal model connection failed (continuing without vision support)'));
-      console.log(chalk.gray(`  Error: ${multimodalTest.error}`));
+      console.log(chalk.gray(`  Error: ${describeModelFailure(multimodalTest.error ?? 'unknown error')}`));
       multimodalModel = undefined;
     } else {
       say(chalk.green(`✓ Multimodal model connected (${multimodalTest.latency}ms)`));
@@ -283,7 +383,7 @@ async function connectModels(models: LoadedConfig['models']): Promise<ModelOrche
   if (toolCallingModel && toolCallingTest) {
     if (!toolCallingTest.success) {
       console.log(chalk.yellow('⚠ Tool-calling model connection failed (continuing without dedicated tool-call model)'));
-      console.log(chalk.gray(`  Error: ${toolCallingTest.error}`));
+      console.log(chalk.gray(`  Error: ${describeModelFailure(toolCallingTest.error ?? 'unknown error')}`));
       toolCallingModel = undefined;
     } else {
       say(chalk.green(`✓ Tool-calling model connected (${toolCallingTest.latency}ms) — primary for tool calls`));
@@ -361,9 +461,13 @@ async function startMcpServersForMode(
   useCodeMode: boolean,
   workspaceDir: string,
   mcpOption?: string,
+  readOnly = false,
+  approve?: Approver,
 ): Promise<MCPServerManager> {
   const mcpManager = new MCPServerManager();
   mcpManager.getClient().setWorkspace(resolve(workspaceDir));
+  mcpManager.getClient().setReadOnly(readOnly);
+  mcpManager.getClient().setApprover(approve);
   const wanted = useCodeMode
     ? Object.fromEntries(
         Object.entries(mcpServers).filter(([name]) => resolveCodeModeMcpNames(mcpServers, mcpOption).includes(name)),
@@ -400,6 +504,8 @@ export interface CliSession {
   planMode: boolean;
   personaManager: PersonaManager;
   codeMode: boolean;
+  /** With --ask: give it a prompt, or every call that needs an answer is declined. */
+  approvals?: Approvals;
   /** The conversation continued with --resume, if any. */
   resumed?: SavedConversation;
 }
@@ -425,8 +531,21 @@ export async function createSession(options: SessionOptions, { interactive }: { 
     throw new CliUsageError(`Unknown harness "${options.harness}". The only harness is "evaluator".`);
   }
 
+  if (options.ask && !(interactive && process.stdin.isTTY && process.stdout.isTTY)) {
+    throw new CliUsageError(
+      interactive
+        ? '--ask needs a terminal to ask in. Use --read-only to block changes instead.'
+        : 'jiva run cannot ask. Use --read-only, or jiva chat --ask.',
+    );
+  }
+  const approvals = options.ask ? new Approvals() : undefined;
+
   quiet = !!options.quiet && !options.debug;
   logger.setQuiet(quiet);
+
+  for (const [flag, value] of [['--temperature', options.temperature], ['--max-tool-calls', options.maxToolCalls]] as const) {
+    if (value !== undefined) console.log(chalk.yellow(`⚠ ${flag} has no effect yet; continuing without it.`));
+  }
 
   const config = await loadSessionConfig(options, interactive);
   config.models = withReasoningModel(config.models, options.model);
@@ -441,11 +560,21 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   if (options.resume && options.continue) {
     throw new CliUsageError('Use either --resume <id> or --continue, not both.');
   }
-  const resumed = options.resume
-    ? await findSavedConversation(storageProvider, options.resume)
-    : options.continue
-      ? await findLatestConversation(storageProvider, options.workspace || process.cwd())
-      : undefined;
+  if (options.resume === true && !(interactive && process.stdin.isTTY && process.stdout.isTTY)) {
+    throw new CliUsageError(
+      interactive
+        ? 'Picking a conversation needs a terminal. Use --resume <id> or --continue.'
+        : 'jiva run needs --resume <id> or --continue. jiva chat --resume lists conversations to pick from.',
+    );
+  }
+  const workspaceForResume = options.workspace || process.cwd();
+  const resumed = options.resume === true
+    ? await pickSavedConversation(storageProvider, workspaceForResume)
+    : options.resume
+      ? await findSavedConversation(storageProvider, options.resume)
+      : options.continue
+        ? await findLatestConversation(storageProvider, workspaceForResume)
+        : undefined;
 
   let useCodeMode = !!options.code || (config.codeMode?.enabled ?? false);
   if (resumed) {
@@ -473,6 +602,11 @@ export async function createSession(options: SessionOptions, { interactive }: { 
 
   const extraDirs = resolveAddDirs(options.addDir);
 
+  // Before the model check and the MCP servers: a mistyped path should fail at once.
+  if (!isDirectory(workspaceDir)) {
+    throw new CliUsageError(`Workspace directory does not exist or is not a folder: ${resolve(workspaceDir)}`);
+  }
+
   const orchestrator = await connectModels(config.models);
 
   const mcpServers = config.mcpServers;
@@ -483,9 +617,9 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   // Decide the mode BEFORE starting MCP servers: code mode only needs the
   // servers it actually exposes, so it doesn't pay for `npx` startups of
   // servers it never uses.
-  const mcpManager = await startMcpServersForMode(mcpServers, useCodeMode, workspaceDir, options.mcp);
+  const mcpManager = await startMcpServersForMode(mcpServers, useCodeMode, workspaceDir, options.mcp, options.readOnly, approvals?.approve);
 
-  const workspace = new WorkspaceManager({ workspaceDir, directivePath: options.directive });
+  const workspace = new WorkspaceManager({ workspaceDir, directivePath: options.directive, readOnly: options.readOnly });
   await workspace.initialize();
 
   const { PersonaManager } = await import('../../personas/persona-manager.js');
@@ -500,7 +634,8 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   let agent: IAgent;
   if (useCodeMode) {
     const { CodeAgent } = await import('../../code/agent.js');
-    const lspEnabled = options.lsp !== false && (config.codeMode?.lsp?.enabled ?? true);
+    // Language servers only serve diagnostics after edits, which a read-only session has none of.
+    const lspEnabled = !options.readOnly && options.lsp !== false && (config.codeMode?.lsp?.enabled ?? true);
     const maxIterations = options.maxIterations || config.codeMode?.maxIterations || 50;
     const codeMcpServerNames = resolveCodeModeMcpNames(mcpServers, options.mcp);
     if (codeMcpServerNames.length > 0) {
@@ -517,6 +652,8 @@ export async function createSession(options: SessionOptions, { interactive }: { 
       mcpManager: codeMcpServerNames.length > 0 ? mcpManager : undefined,
       mcpServerNames: codeMcpServerNames,
       harness: options.harness === 'evaluator' ? 'evaluator' : undefined,
+      readOnly: options.readOnly,
+      approve: approvals?.approve,
       compactionThreshold: config.codeMode?.compactionThreshold ?? config.compaction?.threshold,
       toolExecution: config.toolExecution,
     });
@@ -552,6 +689,14 @@ export async function createSession(options: SessionOptions, { interactive }: { 
     say(chalk.cyan('Plan mode active: implementation plans will be shown for approval before execution.\n'));
   }
 
+  if (options.readOnly) {
+    say(chalk.cyan('Read-only: the agent cannot change files or run commands.\n'));
+  }
+
+  if (approvals) {
+    say(chalk.cyan('Ask mode: you approve each call that can change files or run commands.\n'));
+  }
+
   let harness: EvaluatorHarness | undefined;
   if (options.harness === 'evaluator') {
     const { createEvaluatorHarness } = await import('../../evaluator/index.js');
@@ -571,9 +716,11 @@ export async function createSession(options: SessionOptions, { interactive }: { 
         toolCallingHeaders: toolCalling.headers,
       }),
       toolExecution: config.toolExecution,
+      readOnly: options.readOnly,
+      approve: approvals?.approve,
     });
     say(chalk.magenta('⚡ Evaluator harness active — a supervisor agent will validate task completion after each response.\n'));
   }
 
-  return { agent, harness, planMode, personaManager, codeMode: useCodeMode, resumed };
+  return { agent, harness, planMode, personaManager, codeMode: useCodeMode, resumed, approvals };
 }

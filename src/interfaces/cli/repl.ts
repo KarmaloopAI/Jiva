@@ -5,10 +5,11 @@
 import inquirer from 'inquirer';
 import * as readline from 'readline';
 import chalk from 'chalk';
-import ora from 'ora';
+import { createSpinner } from './spinner.js';
+import { readMessage } from './input.js';
+import { describeArgs, visible, type ApprovalAnswer, type Approvals } from '../../core/approval.js';
 import { DualAgent } from '../../core/dual-agent.js';
 import { logger } from '../../utils/logger.js';
-import { orchestrationLogger } from '../../utils/orchestration-logger.js';
 import { formatForCLI } from '../../utils/markdown.js';
 import type { IAgent } from '../../core/agent-interface.js';
 import type { EvaluatorHarness } from '../../evaluator/harness.js';
@@ -39,6 +40,8 @@ export interface REPLOptions {
    * cleanup took too long, so last words (the resume hint) still get printed.
    */
   onForcedExit?: () => void;
+  /** With --ask: the questions are shown and answered here. */
+  approvals?: Approvals;
 }
 
 function exitRepl(rl: readline.Interface, onForcedExit?: () => void): void {
@@ -54,6 +57,14 @@ function exitRepl(rl: readline.Interface, onForcedExit?: () => void): void {
     onForcedExit?.();
     process.exit(0);
   }, 500).unref();
+}
+
+/** Anything but a clear yes is a no. */
+export function parseApproval(line: string): ApprovalAnswer {
+  const answer = line.trim().toLowerCase();
+  if (answer === 'y' || answer === 'yes') return 'yes';
+  if (answer === 'a' || answer === 'always') return 'always';
+  return 'no';
 }
 
 /** Print a plan produced by agent.plan() for the user to approve. */
@@ -119,7 +130,7 @@ export function printHarnessResult(harnessResult: import('../../evaluator/types.
 }
 
 export async function startREPL(options: REPLOptions): Promise<void> {
-  const { agent, planMode = false, harness, personaManager, onForcedExit } = options;
+  const { agent, planMode = false, harness, personaManager, onForcedExit, approvals } = options;
 
   console.log(chalk.bold.cyan('\n∞ Jiva Agent - Interactive Mode\n'));
   console.log(chalk.gray('Type your message and press Enter. Type /help for commands or /exit to quit.\n'));
@@ -164,11 +175,24 @@ export async function startREPL(options: REPLOptions): Promise<void> {
   // stops the running agent.  Cleared to null in the finally block.
   let stopCurrentAgent: (() => void) | null = null;
 
+  // Set while a pasted block waits for Enter.
+  let dropPaste: (() => void) | null = null;
+
   // With terminal: false, Ctrl+C sends process-level SIGINT (not rl 'SIGINT').
+  let lastSigint = 0;
   const sigintHandler = () => {
+    // The `when-exit` dependency re-sends the first SIGINT, so one Ctrl+C can
+    // arrive twice; the echo must not exit after the first one dropped a paste.
+    const now = Date.now();
+    const echo = now - lastSigint < 100;
+    lastSigint = now;
+    if (echo) return;
     if (stopCurrentAgent) {
       // Agent is mid-turn — ask it to stop gracefully.
       stopCurrentAgent();
+    } else if (dropPaste) {
+      console.log(chalk.gray('\nPaste dropped.\n'));
+      dropPaste();
     } else {
       // Idle at the prompt — exit cleanly.
       exitRepl(rl, onForcedExit);
@@ -182,28 +206,59 @@ export async function startREPL(options: REPLOptions): Promise<void> {
   let inputClosed = false;
   rl.once('close', () => { inputClosed = true; });
 
-  // Promisified readline input.
-  // Each listener removes the other when it fires to avoid stale registrations
-  // accumulating across iterations.
-  function askForInput(): Promise<string | null> {
-    return new Promise(resolve => {
-      if (inputClosed) {
-        resolve(null);
-        return;
-      }
-      process.stdout.write(chalk.bold.blue('You: '));
-      const lineHandler = (line: string) => {
-        rl.removeListener('close', closeHandler);
+  async function askForInput(): Promise<string | null> {
+    if (inputClosed) return null;
+    process.stdout.write(chalk.bold.blue('You: '));
+    let held = false;
+    const message = await readMessage(rl, {
+      paste: Boolean(process.stdin.isTTY),
+      onHold: drop => {
+        dropPaste = drop;
+        if (held) return;
+        held = true;
+        console.log(chalk.gray('\n[Pasted text. Press Enter to send, Ctrl+C to drop]'));
+      },
+    });
+    dropPaste = null;
+    return message;
+  }
+
+  // The turn's spinner, stopped while a question is on screen.
+  let turnSpinner: ReturnType<typeof createSpinner> | null = null;
+  // While true, typed lines answer a question; otherwise, mid-turn, they go nowhere.
+  let asking = false;
+  const reportUnsent = (line: string) => {
+    if (asking || !process.stdin.isTTY || !line.trim()) return;
+    const wasSpinning = turnSpinner?.isSpinning ?? false;
+    turnSpinner?.stop();
+    const shown = visible(line.length > 60 ? `${line.slice(0, 60)}...` : line);
+    console.log(chalk.yellow(`\nNot sent, Jiva was still working: ${shown}`));
+    if (wasSpinning) turnSpinner?.start();
+  };
+  approvals?.setPrompt(async ({ tool, args }, signal) => {
+    const wasSpinning = turnSpinner?.isSpinning ?? false;
+    turnSpinner?.stop();
+    console.log(chalk.bold.yellow(`\nJiva wants to run ${visible(tool)}`));
+    console.log(describeArgs(args));
+    process.stdout.write(chalk.yellow('Allow? [y]es, [a]lways for this tool, [N]o: '));
+    asking = true;
+    const answer = await new Promise<string>(resolve => {
+      if (inputClosed) return resolve('');
+      const done = (line: string) => {
+        rl.removeListener('line', done);
+        rl.removeListener('close', closed);
+        signal?.removeEventListener('abort', closed);
         resolve(line);
       };
-      const closeHandler = () => {
-        rl.removeListener('line', lineHandler);
-        resolve(null);
-      };
-      rl.once('line', lineHandler);
-      rl.once('close', closeHandler);
+      const closed = () => done('');
+      rl.on('line', done);
+      rl.on('close', closed);
+      signal?.addEventListener('abort', closed, { once: true });
     });
-  }
+    asking = false;
+    if (wasSpinning && !signal?.aborted) turnSpinner?.start();
+    return parseApproval(answer);
+  });
 
   // Skill body to prepend to the next user message after a /skill-name command.
   let pendingSkillBody: string | null = null;
@@ -231,11 +286,6 @@ export async function startREPL(options: REPLOptions): Promise<void> {
 
       if (command === 'exit' || command === 'quit') {
         console.log(chalk.gray('\nGoodbye!\n'));
-        const logPath = orchestrationLogger.getLogFilePath();
-        if (logPath) {
-          console.log(chalk.gray(`Orchestration log saved to: ${logPath}\n`));
-        }
-        orchestrationLogger.close();
         break;
       }
 
@@ -251,7 +301,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
       }
 
       if (command === 'compact') {
-        const spinner = ora('Compacting conversation...').start();
+        const spinner = createSpinner({ text: 'Compacting conversation...' }).start();
         try {
           const r = await agent.compact();
           spinner.stop();
@@ -295,7 +345,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
 
       // Try to match a skill name (e.g. /graphify or /graphify <inline-request>)
       if (personaManager) {
-        const [skillName, ...inlineArgTokens] = command.split(/\s+/);
+        const [skillName] = command.split(/\s+/);
         const allSkills = [
           ...personaManager.getActiveSkills(),
           ...personaManager.getStandaloneSkills(),
@@ -304,7 +354,8 @@ export async function startREPL(options: REPLOptions): Promise<void> {
         if (skill) {
           await loadSkillContent(skill);
           pendingSkillBody = skill.content ?? null;
-          const inlineRequest = inlineArgTokens.join(' ').trim();
+          // From the message as typed: `command` is lower-cased.
+          const inlineRequest = trimmedMessage.slice(1).replace(/^\s*\S+/, '').trim();
           if (inlineRequest) {
             pendingInlineMessage = inlineRequest;
             console.log(chalk.cyan(`\n✓ Skill "${skill.metadata.name}" loaded\n`));
@@ -315,10 +366,12 @@ export async function startREPL(options: REPLOptions): Promise<void> {
         }
       }
 
-      // Unknown command
-      console.log(chalk.red(`\n✗ Unknown command: /${command}`));
-      console.log(chalk.gray('Type /help for available commands\n'));
-      continue;
+      // A pasted block that happens to start with "/" (a path, a log) is a message.
+      if (!trimmedMessage.includes('\n')) {
+        console.log(chalk.red(`\n✗ Unknown command: /${command}`));
+        console.log(chalk.gray('Type /help for available commands\n'));
+        continue;
+      }
     }
 
     if (!trimmedMessage) {
@@ -335,7 +388,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
     // ── Plan-then-approve flow (code mode + --plan flag) ───────────────────
 
     if (planMode && typeof (agent as any).plan === 'function') {
-      const planSpinner = ora({ text: 'Exploring codebase and generating plan...', discardStdin: false }).start();
+      const planSpinner = createSpinner({ text: 'Exploring codebase and generating plan...', discardStdin: false }).start();
       let planText = '';
       try {
         planText = await (agent as any).plan(trimmedMessage);
@@ -370,11 +423,13 @@ export async function startREPL(options: REPLOptions): Promise<void> {
     }
 
     // ── Execute ─────────────────────────────────────────────────────────────
-    const spinner = ora({ text: 'Thinking...', discardStdin: false }).start();
+    const spinner = createSpinner({ text: 'Thinking...', discardStdin: false }).start();
+    turnSpinner = spinner;
 
     // readline intercepts Ctrl+C (raw mode), so process-level SIGINT won't
     // fire — use stopCurrentAgent instead, dispatched from rl.on('SIGINT').
     agentRunning = true;
+    rl.on('line', reportUnsent);
     stopCurrentAgent = () => {
       spinner.text = chalk.yellow('Stopping…');
       if (harness) {
@@ -388,7 +443,9 @@ export async function startREPL(options: REPLOptions): Promise<void> {
       if (harness) {
         // ── Harness mode: main agent + evaluator ─────────────────────────
         spinner.text = 'Main agent processing…';
-        const harnessResult = await harness.run(messageToSend);
+        const harnessResult = await harness.run(messageToSend, undefined, () => {
+          spinner.text = 'Evaluator checking…';
+        });
 
         spinner.stop();
         printHarnessResult(harnessResult);
@@ -424,6 +481,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
           if (response.stopReason !== 'max-iterations') break;
 
           rl.pause();
+          asking = true;
           const { choice } = await inquirer.prompt([{
             type: 'list',
             name: 'choice',
@@ -436,6 +494,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
             prefix: '',
           }]);
           rl.resume();
+          asking = false;
 
           if (choice !== 'continue') break;
 
@@ -451,6 +510,8 @@ export async function startREPL(options: REPLOptions): Promise<void> {
     } finally {
       agentRunning = false;
       stopCurrentAgent = null;
+      asking = false;
+      rl.removeListener('line', reportUnsent);
     }
   }
 

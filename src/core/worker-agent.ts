@@ -28,6 +28,7 @@ import {
 } from './tool-scheduler.js';
 import { currentAbortSignal, throwIfAborted } from './abort.js';
 import { ASK_USER_GUIDANCE, ASK_USER_TOOL, ASK_USER_TOOL_NAME, runAskUser, type AskUserHandler } from './ask-user.js';
+import { ModelError, ToolDeclinedError } from '../utils/errors.js';
 
 /** Max consecutive empty responses before breaking out */
 const MAX_EMPTY_RESPONSES = 4;
@@ -108,6 +109,8 @@ export interface WorkerResult {
   /** Parallel to `toolsUsed`: each entry records the tool name AND its arguments. */
   toolCalls: ToolCallRecord[];
   failedTools: ToolFailure[];
+  /** The user said no to a call: not a shortfall to retry. */
+  declined?: boolean;
   reasoning: string;
 }
 
@@ -243,6 +246,7 @@ Tools used: ${spawnResult.toolsUsed.join(', ')}`,
 
     const conversationHistory: Message[] = [];
     const toolsUsed: string[] = [];
+    let declined = false;
     // Parallel to `toolsUsed`: records each tool call's name AND arguments so
     // callers can surface *what* a tool ran, not just that it ran.
     const toolCalls: ToolCallRecord[] = [];
@@ -479,6 +483,9 @@ Please complete this subtask and report your findings.`,
         }, useToolCallingFallback);
       } catch (error) {
         throwIfAborted(signal);
+        // No response at all (the client has already retried what is worth retrying):
+        // there is nothing for the model to correct, so the turn ends with this error
+        if (error instanceof ModelError && error.networkCode) throw error;
         // API error (e.g., invalid tool call parameters)
         const errorMsg = error instanceof Error ? error.message : String(error);
         logger.warn(`  [Worker] API error - ${errorMsg.substring(0, 100)}...`);
@@ -584,6 +591,7 @@ Please complete this subtask and report your findings.`,
               continue;
             } catch (repErr) {
               throwIfAborted(signal);
+              declined ||= repErr instanceof ToolDeclinedError;
               logger.warn(`  [Worker] Repaired call failed: ${repErr instanceof Error ? repErr.message : String(repErr)}`);
             }
           }
@@ -876,7 +884,9 @@ Please complete this subtask and report your findings.`,
           const errorMsg = outcome.skipped
             ? 'Skipped — the task was stopped before this call ran.'
             : outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
-          logger.error(`  ✗ [Worker] Tool ${toolName} failed:`, outcome.error);
+          declined ||= outcome.error instanceof ToolDeclinedError;
+          logger.error(`  ✗ [Worker] Tool ${toolName} failed: ${errorMsg}`);
+          if (outcome.error instanceof Error) logger.debug(outcome.error.stack ?? '');
           this.orchLogger.logWorkerToolResult(toolName, false, false);
 
           // Always push the raw tool error so the LLM sees what happened
@@ -1101,6 +1111,7 @@ Please complete this subtask and report your findings.`,
       toolsUsed,
       toolCalls,
       failedTools,
+      declined,
       reasoning: reasoning || 'Task executed',
     };
   }

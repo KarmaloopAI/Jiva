@@ -193,6 +193,24 @@ export function parseUsage(usage: any): ModelResponse['usage'] {
   };
 }
 
+/**
+ * Connection failures that are usually gone a moment later. Not a refused connection, an unknown
+ * host or a bad certificate (those are setup mistakes), nor the 5-minute headers timeout.
+ */
+const TRANSIENT_NETWORK_CODES = new Set([
+  'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT',
+]);
+const NETWORK_RETRIES = 2;
+
+/** `fetch` says only "fetch failed"; why (refused, unknown host, bad certificate) is in `cause`. */
+function describeFailure(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  // With several addresses to try (localhost), the cause has a code and no message
+  const cause = error.cause as { message?: string; code?: string } | undefined;
+  const reason = cause?.message || cause?.code;
+  return reason ? `${error.message}: ${reason}` : error.message;
+}
+
 export class ModelClient implements IModel {
   private config: ModelClientConfig;
   /** Timestamps (ms) of requests sent in the trailing rate-limit window. */
@@ -379,6 +397,13 @@ export class ModelClient implements IModel {
         }
 
         // Retry on transient errors: 403 (WAF), 429 (rate limit), 500/502/503/504 (server errors)
+        const code = error instanceof ModelError ? error.networkCode : undefined;
+        if (code && TRANSIENT_NETWORK_CODES.has(code) && attempt < NETWORK_RETRIES) {
+          this._lastRetryWait = 1000 * 2 ** attempt;
+          logger.warn(`Connection to the model failed (${code}), will retry in ${this._lastRetryWait / 1000}s (attempt ${attempt + 2}/${NETWORK_RETRIES + 1})...`);
+          continue;
+        }
+
         if (error instanceof ModelError) {
           const is429 = error.message.includes('(429)');
           const shouldRetry =
@@ -762,23 +787,9 @@ export class ModelClient implements IModel {
 
       if (!response.ok) {
         const errorText = await response.text();
-        logger.error(`API Error Response (${response.status}):`, errorText);
+        // Debug only: the thrown error carries the body, and whoever handles it reports it.
+        logger.debug(`API Error Response (${response.status}):`, errorText);
         logger.debug('Request that failed:', JSON.stringify(requestBody, null, 2));
-
-        // Write failing request to file for debugging
-        if (response.status === 403) {
-          try {
-            const fs = await import('fs');
-            const debugPath = '/tmp/jiva_failed_request.json';
-            await fs.promises.writeFile(
-              debugPath,
-              JSON.stringify(requestBody, null, 2)
-            );
-            logger.warn(`Failing request saved to: ${debugPath}`);
-          } catch (e) {
-            // Ignore file write errors
-          }
-        }
 
         // Standard RFC 6585 header — either delay-seconds ("30") or an HTTP-date.
         // Captured here (not just parsed out of the message text later) so the
@@ -956,8 +967,10 @@ export class ModelClient implements IModel {
       }
 
       throw new ModelError(
-        `Failed to communicate with API: ${error instanceof Error ? error.message : String(error)}`,
-        this.config.model
+        `Failed to communicate with API: ${describeFailure(error)}`,
+        this.config.model,
+        undefined,
+        (error as { cause?: { code?: string } } | undefined)?.cause?.code,
       );
     } finally {
       request.dispose();
@@ -1020,7 +1033,8 @@ export class ModelClient implements IModel {
       return { success: true, latency };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      logger.error(`Connectivity test failed: ${errorMessage}`);
+      // The caller reports it; logging it here as well showed the same error twice
+      logger.debug(`Connectivity test failed: ${errorMessage}`);
 
       return {
         success: false,

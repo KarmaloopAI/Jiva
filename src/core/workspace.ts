@@ -14,7 +14,13 @@ import { StorageProvider } from '../storage/provider.js';
 export interface WorkspaceConfig {
   workspaceDir: string;
   directivePath?: string;
+  /** Tell the agents that this session cannot change anything. */
+  readOnly?: boolean;
 }
+
+const READ_ONLY_NOTICE = `# Read-only session
+
+You cannot change files or run commands in this session. Do not attempt it, and never say you did. When a task needs it, explain what should be changed or run.`;
 
 export interface DirectiveContent {
   raw: string;
@@ -31,6 +37,7 @@ export class WorkspaceManager {
   private directivePath?: string;
   private directive?: DirectiveContent;
   private storageProvider?: StorageProvider;
+  private readOnly = false;
 
   constructor(storageProvider?: StorageProvider);
   constructor(config: WorkspaceConfig);
@@ -43,6 +50,7 @@ export class WorkspaceManager {
       // Config mode (CLI)
       const config = configOrProvider as WorkspaceConfig;
       this.workspaceDir = resolve(config.workspaceDir);
+      this.readOnly = config.readOnly ?? false;
       this.directivePath = config.directivePath
         ? resolve(config.directivePath)
         : undefined;
@@ -188,6 +196,11 @@ export class WorkspaceManager {
    * Returns the raw directive content as-is to preserve user's formatting
    */
   getDirectivePrompt(): string | undefined {
+    const parts = [this.directivePrompt(), this.readOnly ? READ_ONLY_NOTICE : undefined].filter(Boolean);
+    return parts.length > 0 ? parts.join('\n\n') : undefined;
+  }
+
+  private directivePrompt(): string | undefined {
     if (!this.directive) {
       return undefined;
     }
