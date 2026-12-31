@@ -6,9 +6,8 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
-import { createReadStream, createWriteStream } from 'fs';
-import { pipeline } from 'stream/promises';
-import archiver from 'archiver';
+import { createWriteStream } from 'fs';
+import { ZipArchive } from 'archiver';
 import unzipper from 'unzipper';
 import { parseSkillFile } from './skill-loader.js';
 import { logger } from '../utils/logger.js';
@@ -37,7 +36,7 @@ export async function packageSkill(
 
   // Create archive
   const output = createWriteStream(finalOutputPath);
-  const archive = archiver('zip', { zlib: { level: 9 } });
+  const archive = new ZipArchive({ zlib: { level: 9 } });
 
   archive.on('warning', (err: Error) => {
     if ((err as any).code === 'ENOENT') {
@@ -116,15 +115,13 @@ export async function installSkillFile(
   await fs.mkdir(skillsDir, { recursive: true });
 
   // Create temporary extraction directory
-  const tempDir = path.join(os.tmpdir(), `jiva-skill-${Date.now()}`);
-  await fs.mkdir(tempDir, { recursive: true });
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'jiva-skill-'));
 
   try {
     // Extract to temp directory
-    await pipeline(
-      createReadStream(skillFile),
-      unzipper.Extract({ path: tempDir })
-    );
+    // Open + extract resolves only once every file is written; streaming Extract resolved early
+    const zip = await unzipper.Open.file(skillFile);
+    await zip.extract({ path: tempDir });
 
     // Find the skill directory (should be the only top-level directory)
     const entries = await fs.readdir(tempDir, { withFileTypes: true });
@@ -151,7 +148,7 @@ export async function installSkillFile(
     try {
       await fs.access(finalSkillPath);
       throw new Error(
-        `Skill ${metadata.name} already exists in ${personaName}. Remove it first or use --force.`
+        `Skill ${metadata.name} already exists in ${personaName}. Remove it first.`
       );
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -159,8 +156,8 @@ export async function installSkillFile(
       }
     }
 
-    // Move skill to final location
-    await fs.rename(extractedSkillDir, finalSkillPath);
+    // Copy, not rename: the temp directory can be on another filesystem
+    await fs.cp(extractedSkillDir, finalSkillPath, { recursive: true });
 
     logger.info(
       `Installed skill: ${metadata.name} → ${personaName} (${finalSkillPath})`

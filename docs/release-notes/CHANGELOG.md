@@ -5,6 +5,8 @@ Consolidated release history. For full per-release details, see the individual f
 ## Unreleased
 - New: OpenCode Go as a provider in `jiva setup`, with the model list, per-model context window and clear plan-limit errors ([guide](../user-guides/OPENCODE_GO.md))
 - Model requests now identify as `jiva/<version>`; a `Retry-After` longer than five minutes is reported instead of waited out
+- Fix: `jiva persona install-skill` could crash or install a skill with files missing
+- `archiver` 8 and `glob` 15: installing Jiva no longer warns about a deprecated `glob`
 
 ## v0.5.0 — Latest
 - `--read-only` and `jiva chat --ask`; `jiva run` takes piped input; `--resume` lists conversations to pick from
