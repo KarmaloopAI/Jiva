@@ -21,3 +21,23 @@ test('warnings and errors go to stderr, progress to stdout', () => {
   assert.match(err, /careful/);
   assert.match(err, /broken/);
 });
+
+test('a tool call is logged, or handed to the listener when the log is off', () => {
+  const { log } = console;
+  let out = '';
+  const heard: string[] = [];
+  console.log = (line: unknown) => { out += `${line}\n`; };
+  logger.setToolListener(name => heard.push(name));
+  try {
+    logger.tool('logged line', 'first', {});
+    logger.setQuiet(true);
+    logger.tool('hidden line', 'second', {});
+  } finally {
+    logger.setQuiet(false);
+    logger.setToolListener(null);
+    console.log = log;
+  }
+  assert.match(out, /logged line/);
+  assert.doesNotMatch(out, /hidden line/);
+  assert.deepEqual(heard, ['second']);
+});

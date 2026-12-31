@@ -8,11 +8,14 @@ export enum LogLevel {
   SUCCESS = 'SUCCESS'
 }
 
+export type ToolListener = (name: string, args: Record<string, unknown>) => void;
+
 class Logger {
   private static instance: Logger;
   private logLevel: LogLevel = LogLevel.INFO;
   private silent = false;
   private quiet = false;
+  private toolListener: ToolListener | null = null;
   private personaContext: string | null = null;
   
   // Session-scoped persona contexts for concurrent HTTP sessions
@@ -36,6 +39,17 @@ class Logger {
   /** Show warnings and errors only: no INFO, DEBUG or SUCCESS lines (`--quiet`). */
   setQuiet(quiet: boolean) {
     this.quiet = quiet;
+  }
+
+  /** Who to tell about tool calls while the progress log is off (`jiva chat`). */
+  setToolListener(listener: ToolListener | null) {
+    this.toolListener = listener;
+  }
+
+  /** One tool call: `logLine` while the progress log is on, otherwise the listener's. */
+  tool(logLine: string, name: string, args: Record<string, unknown>) {
+    if (this.quiet) this.toolListener?.(name, args);
+    else this.info(logLine);
   }
 
   /** Drop every log line (commands that print their own report, like `jiva doctor`). */

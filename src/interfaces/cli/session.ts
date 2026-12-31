@@ -88,7 +88,7 @@ export function addSessionOptions(cmd: Command): Command {
     .option('--add-dir <path>', 'Also let the agent read and write files in this directory, besides your user folder and the workspace (repeatable)', collectRepeated)
     .option('--read-only', 'The agent can read and search but not change files or run commands. MCP tools are used only if their server marks them read-only')
     .option('--ask', 'Before each call that can change files or run commands, show it and ask (jiva chat)')
-    .option('-q, --quiet', 'Print only the answer, warnings and errors: no progress log lines')
+    .option('-q, --quiet', 'Print only the answer, warnings and errors: no progress log or tool lines')
     .option('--debug', 'Enable debug mode')
     .option('-t, --temperature <value>', 'No effect yet: accepted so existing scripts keep working', parseFloat)
     .option('--max-iterations <number>', 'Maximum agent iterations', wholeNumberFromOne)
@@ -526,7 +526,11 @@ function isDirectory(path: string): boolean {
  * resumes in code mode, a chat one in chat mode) and the workspace (its own,
  * if the folder still exists), then its history is loaded into the agent.
  */
-export async function createSession(options: SessionOptions, { interactive }: { interactive: boolean }): Promise<CliSession> {
+export async function createSession(
+  options: SessionOptions,
+  // hideLog: no progress log, without silencing the session's own notices as --quiet does.
+  { interactive, hideLog = false }: { interactive: boolean; hideLog?: boolean },
+): Promise<CliSession> {
   if (options.harness !== undefined && options.harness !== 'evaluator') {
     throw new CliUsageError(`Unknown harness "${options.harness}". The only harness is "evaluator".`);
   }
@@ -541,7 +545,7 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   const approvals = options.ask ? new Approvals() : undefined;
 
   quiet = !!options.quiet && !options.debug;
-  logger.setQuiet(quiet);
+  logger.setQuiet(quiet || (hideLog && !options.debug));
 
   for (const [flag, value] of [['--temperature', options.temperature], ['--max-tool-calls', options.maxToolCalls]] as const) {
     if (value !== undefined) console.log(chalk.yellow(`⚠ ${flag} has no effect yet; continuing without it.`));
@@ -551,6 +555,7 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   config.models = withReasoningModel(config.models, options.model);
   if (options.debug || config.debug) {
     logger.setLogLevel(LogLevel.DEBUG);
+    logger.setQuiet(quiet);
   }
 
   // The conversation store is opened first: a resumed conversation decides the
@@ -617,6 +622,7 @@ export async function createSession(options: SessionOptions, { interactive }: { 
   // Decide the mode BEFORE starting MCP servers: code mode only needs the
   // servers it actually exposes, so it doesn't pay for `npx` startups of
   // servers it never uses.
+  if (hideLog && !options.debug && !config.debug) say(chalk.gray('Starting tools...'));
   const mcpManager = await startMcpServersForMode(mcpServers, useCodeMode, workspaceDir, options.mcp, options.readOnly, approvals?.approve);
 
   const workspace = new WorkspaceManager({ workspaceDir, directivePath: options.directive, readOnly: options.readOnly });
