@@ -634,6 +634,7 @@ VALIDATION GUIDANCE:
     // Null out the conversation ID so the next autoSave generates a fresh file
     // rather than continuing to append to the previous conversation's storage entry.
     this.conversationManager?.setCurrentConversationId(null);
+    this.orchestrator.startConversation?.();
     logger.info('[*] Conversation reset');
   }
 
@@ -704,6 +705,7 @@ VALIDATION GUIDANCE:
     const conversation = await this.conversationManager.loadConversation(id);
     this.userConversationHistory = conversation.messages;
     this.manager.resetConversation();
+    this.orchestrator.startConversation?.(id);
 
     logger.info(`[+] Conversation loaded: ${id}`);
   }
