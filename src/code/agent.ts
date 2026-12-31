@@ -1693,6 +1693,7 @@ Keep the summary concise but complete. Focus on what would help continue the wor
     // Start a new stored conversation: without this the next autosave wrote the
     // new history over the previous conversation's file.
     this.conversationManager?.setCurrentConversationId(null);
+    this.orchestrator.startConversation?.();
   }
 
   getConversationHistory(): Message[] {
@@ -1725,6 +1726,7 @@ Keep the summary concise but complete. Focus on what would help continue the wor
     const conversation = await this.conversationManager.loadConversation(id);
     if (conversation) {
       this.history = conversation.messages;
+      this.orchestrator.startConversation?.(id);
       // Restore the workspace this conversation was created in
       const savedWorkspace = conversation.metadata?.workspace;
       if (savedWorkspace && savedWorkspace !== this.workspace.getWorkspaceDir()) {

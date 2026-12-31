@@ -13,6 +13,7 @@
 | Configure your model provider | [User Guides → Configuration](user-guides/CONFIGURATION.md) |
 | Use OpenRouter with ranked providers | [User Guides → OpenRouter](user-guides/OPENROUTER.md) |
 | Run Jiva on Sarvam models (sarvam-105b, GLM, DeepSeek, Kimi) | [User Guides → Sarvam](user-guides/SARVAM.md) |
+| Use an OpenCode Go subscription | [User Guides → OpenCode Go](user-guides/OPENCODE_GO.md) |
 | Connect MCP servers (browser, GitHub, databases, anything MCP) | [User Guides → MCP Servers](user-guides/MCP_SERVERS.md) |
 | Try the benchmark suite | [User Guides → Benchmarking](user-guides/BENCHMARK.md) |
 | Learn REPL commands and skills | [User Guides → Skills & Personas](user-guides/SKILLS.md) |
@@ -49,6 +50,7 @@
 - [Code Mode Architecture](reference/CODE_MODE.md) — Single-loop engine, multi-strategy edit, file locking, doom-loop detection
 - [Configuration Guide](user-guides/CONFIGURATION.md) — Full `config.json` schema, provider examples, environment variables
 - [Sarvam Guide](user-guides/SARVAM.md) — sarvam-105b and Token Factory models, per-model limits and rupee pricing
+- [OpenCode Go Guide](user-guides/OPENCODE_GO.md) — subscription provider: setup, model list, limits and errors
 - [Benchmark Suite](user-guides/BENCHMARK.md) — `taskstore` (baseline) and `microcrm` (capability) suites
 - [Skills & Personas](user-guides/SKILLS.md) — `SKILL.md` format, persona bundles, slash commands
 - [Usage, Cost & Compaction](reference/USAGE_AND_COST.md) — Per-turn tokens/cost with truthful cost sources, context size, compaction
@@ -112,7 +114,7 @@ docs/
 
 Both modes share the same `IAgent` interface, the same model orchestrator, and the same workspace/conversation managers. Switching between them requires only a CLI flag or environment variable.
 
-Supported providers: **Krutrim**, **Groq**, **Sarvam**, **OpenRouter**, **OpenAI**, and any **OpenAI-compatible** endpoint. The setup wizard auto-fills endpoint, model name, and tool format based on your selection.
+Supported providers: **Krutrim**, **Groq**, **Sarvam**, **OpenRouter**, **OpenCode Go**, **OpenAI**, and any **OpenAI-compatible** endpoint. The setup wizard auto-fills endpoint, model name, and tool format based on your selection.
 
 ---
 

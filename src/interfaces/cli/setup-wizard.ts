@@ -1,7 +1,7 @@
 /**
  * Setup Wizard for first-time configuration
  *
- * Provider-aware: Krutrim, Groq, Sarvam, OpenRouter, OpenAI-Compatible
+ * Provider-aware: Krutrim, Groq, Sarvam, OpenRouter, OpenCode Go, OpenAI-Compatible
  * - Auto-fills endpoints and model defaults per provider
  * - Asks API key only once per provider (reuses across model roles)
  * - Sets useHarmonyFormat, reasoningEffortStrategy, defaultMaxTokens automatically
@@ -21,10 +21,11 @@ import {
   type OpenRouterConfig,
 } from '../../models/openrouter.js';
 import { SARVAM_ENDPOINT } from '../../models/sarvam.js';
+import { OPENCODE_GO_ENDPOINT, fetchOpenCodeGoModels, type OpenCodeGoModel } from '../../models/opencode.js';
 
 // ── Provider registry ──────────────────────────────────────────────────────
 
-type ProviderKey = 'krutrim' | 'groq' | 'sarvam' | 'openrouter' | 'openai-compatible';
+type ProviderKey = 'krutrim' | 'groq' | 'sarvam' | 'openrouter' | 'opencode-go' | 'openai-compatible';
 
 interface ProviderPreset {
   label: string;
@@ -84,6 +85,17 @@ const PROVIDERS: Record<ProviderKey, ProviderPreset> = {
     reasoningEffortStrategy: 'api_param',
     hasMultimodal: true,
     note: 'OpenRouter routes to many upstream providers. You can rank provider slugs per model below.',
+  },
+  'opencode-go': {
+    label: 'OpenCode Go (subscription)',
+    endpoint: OPENCODE_GO_ENDPOINT,
+    reasoningModel: 'deepseek-v4.1-flash',
+    multimodalModel: 'deepseek-v4.1-flash',
+    toolCallingModel: 'deepseek-v4.1-flash',
+    useHarmonyFormat: false,
+    reasoningEffortStrategy: 'api_param',
+    hasMultimodal: true,
+    note: 'Needs a Go subscription and its API key: https://opencode.ai/console/go',
   },
   'openai-compatible': {
     label: 'OpenAI-Compatible',
@@ -208,6 +220,48 @@ async function askHasVision(modelName: string): Promise<boolean> {
   return hasVision;
 }
 
+// ── Model name prompt ──────────────────────────────────────────────────────
+
+function describeGoModel(m: OpenCodeGoModel): string {
+  const notes = [
+    m.contextWindow ? `${Math.round(m.contextWindow / 1000)}k context` : '',
+    m.vision ? 'images' : '',
+    m.trainsOnData ? 'prompts may be used for training' : '',
+    m.limitedRegions ? 'some regions only' : '',
+  ].filter(Boolean);
+  return notes.length ? `${m.id}  (${notes.join(', ')})` : m.id;
+}
+
+/** The model to use, and for OpenCode Go (which publishes it) whether it reads images. */
+async function askModel(
+  provider: ProviderKey,
+  message: string,
+  fallback: string | null,
+  imagesOnly = false,
+): Promise<{ model: string; vision?: boolean }> {
+  if (provider === 'opencode-go') {
+    const listed = (await fetchOpenCodeGoModels())?.filter((m) => !imagesOnly || m.vision);
+    if (listed?.length) {
+      const { model } = await inquirer.prompt([
+        {
+          type: 'list',
+          name: 'model',
+          message,
+          choices: listed.map((m) => ({ name: describeGoModel(m), value: m.id })),
+          default: fallback && listed.some((m) => m.id === fallback) ? fallback : undefined,
+          pageSize: 12,
+        },
+      ]);
+      return { model, vision: listed.find((m) => m.id === model)!.vision };
+    }
+    console.log(chalk.yellow('  Could not fetch the OpenCode Go model list; type the model name.'));
+  }
+  const { model } = await inquirer.prompt([
+    { type: 'input', name: 'model', message, default: fallback || undefined },
+  ]);
+  return { model };
+}
+
 // ── Reasoning model setup ──────────────────────────────────────────────────
 
 async function setupReasoningModel(collectedKeys: Map<ProviderKey, string>): Promise<{ config: ModelConfig; provider: ProviderKey }> {
@@ -241,16 +295,8 @@ async function setupReasoningModel(collectedKeys: Map<ProviderKey, string>): Pro
     apiKey = await askApiKey(provider as ProviderKey, collectedKeys);
   }
 
-  const { model } = await inquirer.prompt([
-    {
-      type: 'input',
-      name: 'model',
-      message: 'Model name:',
-      default: preset.reasoningModel || undefined,
-    },
-  ]);
-
-  const hasVision = await askHasVision(model);
+  const { model, vision } = await askModel(provider as ProviderKey, 'Model name:', preset.reasoningModel);
+  const hasVision = vision ?? (await askHasVision(model));
   const openrouter = provider === 'openrouter' ? await askOpenRouterRouting(model, apiKey) : undefined;
 
   const config: ModelConfig = {
@@ -318,14 +364,7 @@ async function setupMultimodalModel(
     apiKey = await askApiKey(provider as ProviderKey, collectedKeys);
   }
 
-  const { model } = await inquirer.prompt([
-    {
-      type: 'input',
-      name: 'model',
-      message: 'Multimodal model name:',
-      default: preset.multimodalModel || undefined,
-    },
-  ]);
+  const { model } = await askModel(provider as ProviderKey, 'Multimodal model name:', preset.multimodalModel, true);
 
   const openrouter = provider === 'openrouter' ? await askOpenRouterRouting(model, apiKey) : undefined;
 
@@ -383,16 +422,8 @@ async function setupToolCallingModel(
     apiKey = await askApiKey(provider as ProviderKey, collectedKeys);
   }
 
-  const { model } = await inquirer.prompt([
-    {
-      type: 'input',
-      name: 'model',
-      message: 'Tool-calling model name:',
-      default: preset.toolCallingModel || undefined,
-    },
-  ]);
-
-  const hasVision = await askHasVision(model);
+  const { model, vision } = await askModel(provider as ProviderKey, 'Tool-calling model name:', preset.toolCallingModel);
+  const hasVision = vision ?? (await askHasVision(model));
   const openrouter = provider === 'openrouter' ? await askOpenRouterRouting(model, apiKey) : undefined;
 
   return {

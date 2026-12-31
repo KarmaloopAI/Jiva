@@ -47,6 +47,13 @@ export { resolveModelPrice, computeCost, parsePricing } from './models/pricing.j
 export type { ModelPricing, ResolvedPrice, Currency } from './models/pricing.js';
 
 // Sarvam: v2 endpoint, per-model limits and the rupee price list
+export {
+  OPENCODE_GO_BASE_URL,
+  OPENCODE_GO_ENDPOINT,
+  isOpenCodeGoEndpoint,
+  fetchOpenCodeGoModels,
+} from './models/opencode.js';
+export type { OpenCodeGoModel } from './models/opencode.js';
 export { SARVAM_ENDPOINT, SARVAM_MODELS, sarvamModel, sarvamEndpoint, isSarvamEndpoint, applySarvamDefaults } from './models/sarvam.js';
 export type { SarvamModel } from './models/sarvam.js';
 

@@ -36,6 +36,13 @@ export class ModelOrchestrator {
     this.toolCallingModel = config.toolCallingModel;
   }
 
+  /** Tell the models that a new conversation starts, or that a stored one is resumed. */
+  startConversation(conversationId?: string): void {
+    for (const model of [this.reasoningModel, this.multimodalModel, this.toolCallingModel]) {
+      model?.startConversation?.(conversationId);
+    }
+  }
+
   /**
    * Process a chat completion with automatic model selection
    */

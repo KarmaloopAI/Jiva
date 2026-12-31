@@ -2,7 +2,15 @@
 
 Consolidated release history. For full per-release details, see the individual files in this directory.
 
-## v0.4.1 — Latest
+## Unreleased
+- New: OpenCode Go as a provider in `jiva setup`, with the model list, per-model context window and clear plan-limit errors ([guide](../user-guides/OPENCODE_GO.md))
+- Model requests now identify as `jiva/<version>`; a `Retry-After` longer than five minutes is reported instead of waited out
+
+## v0.5.0 — Latest
+- `--read-only` and `jiva chat --ask`; `jiva run` takes piped input; `--resume` lists conversations to pick from
+- Dropped connections are retried; `jiva run --code` exits 1 when the model fails
+
+## v0.4.1
 - Security: the HTTP server now verifies every token; earlier versions did not. Upgrade if you run it
 - CLI shell commands start in the workspace; `jiva run` keeps stdout for the answer; `mcp-shell.log` moved to `~/.jiva/logs`
 

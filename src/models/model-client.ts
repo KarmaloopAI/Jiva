@@ -27,6 +27,15 @@ import { logger } from '../utils/logger.js';
 import { getGoogleADCToken } from './google-adc.js';
 import { resolveModelPrice, computeCost, type ModelPricing, type ResolvedPrice } from './pricing.js';
 import { applySarvamDefaults, isSarvamEndpoint, sarvamModel } from './sarvam.js';
+import {
+  applyOpenCodeGoDefaults,
+  fetchOpenCodeGoModels,
+  isOpenCodeGoEndpoint,
+  openCodeGoLimit,
+  openCodeGoModel,
+  openCodeSessionId,
+} from './opencode.js';
+import { JIVA_VERSION } from '../utils/version.js';
 import { maxTokensThatFits, nearestEffort, parseAllowedEfforts } from './request-limits.js';
 import {
   OpenRouterConfig,
@@ -202,6 +211,9 @@ const TRANSIENT_NETWORK_CODES = new Set([
 ]);
 const NETWORK_RETRIES = 2;
 
+/** A Retry-After longer than this is a used-up quota, not a burst limit: report it instead of waiting. */
+const MAX_RATE_LIMIT_WAIT_MS = 5 * 60_000;
+
 /** `fetch` says only "fetch failed"; why (refused, unknown host, bad certificate) is in `cause`. */
 function describeFailure(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
@@ -230,7 +242,15 @@ export class ModelClient implements IModel {
 
   constructor(config: ModelClientConfig) {
     // Moves Sarvam configs to v2 and fills in what is known about the model
-    this.config = applySarvamDefaults(config);
+    this.config = applyOpenCodeGoDefaults(applySarvamDefaults(config));
+  }
+
+  /** Sent to providers that want to know which requests belong together (OpenCode Go). */
+  private sessionId = openCodeSessionId();
+
+  /** A new conversation, or a stored one being resumed. */
+  startConversation(conversationId?: string): void {
+    this.sessionId = openCodeSessionId(conversationId);
   }
 
   /** Price resolution, started lazily the first time a response arrives without a cost. */
@@ -288,8 +308,9 @@ export class ModelClient implements IModel {
     return this.config.type === 'reasoning' || this.config.type === 'tool-calling';
   }
 
-  /** The model's context window in tokens, when known (Sarvam models). */
+  /** The model's context window in tokens, when known (Sarvam and OpenCode Go models). */
   getContextWindow(): number | undefined {
+    if (isOpenCodeGoEndpoint(this.config.endpoint)) return openCodeGoModel(this.config.model)?.contextWindow;
     return isSarvamEndpoint(this.config.endpoint) ? sarvamModel(this.config.model)?.contextWindow : undefined;
   }
 
@@ -339,6 +360,9 @@ export class ModelClient implements IModel {
     // Stop cancels the request itself and every wait around it (core/abort.ts).
     const signal = options.signal ?? currentAbortSignal();
     throwIfAborted(signal);
+    const isOpenCodeGo = isOpenCodeGoEndpoint(this.config.endpoint);
+    // For the context window; not waited for
+    if (isOpenCodeGo) void fetchOpenCodeGoModels();
 
     // What is actually sent: the options, with a smaller output budget if the first try did not fit
     let request = options;
@@ -406,9 +430,15 @@ export class ModelClient implements IModel {
 
         if (error instanceof ModelError) {
           const is429 = error.message.includes('(429)');
+          if (is429 && isOpenCodeGo) {
+            const limit = await openCodeGoLimit(this.config.apiKey);
+            if (limit) throw new ModelError(`API error (429): ${limit}`, this.config.model);
+          }
+          if (is429 && (error.retryAfterMs ?? 0) > MAX_RATE_LIMIT_WAIT_MS) throw error;
           const shouldRetry =
             // WAF blocking. Not on OpenRouter (403 = moderation/budget), nor a rejected key (Sarvam answers 403)
-            (!this.isOpenRouter() && error.message.includes('(403)') && !error.message.includes('invalid_api_key')) ||
+            // OpenCode Go answers 403 for a missing subscription or a region, which waiting does not change
+            (!this.isOpenRouter() && !isOpenCodeGo && error.message.includes('(403)') && !error.message.includes('invalid_api_key')) ||
             error.message.includes('(408)') ||  // Request timeout (OpenRouter)
             is429 ||                            // Rate limiting
             error.message.includes('(500)') ||  // Internal server error
@@ -772,11 +802,12 @@ export class ModelClient implements IModel {
         headers: {
           // Attribution + user headers first so they can never override the
           // protocol/auth headers below.
+          'User-Agent': `jiva/${JIVA_VERSION}`,
           ...(this.isOpenRouter() ? buildOpenRouterHeaders(this.config.openrouter) : {}),
+          ...(isOpenCodeGoEndpoint(this.config.endpoint) ? { 'x-opencode-session': this.sessionId } : {}),
           ...(this.config.headers ?? {}),
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${authToken}`,
-          'User-Agent': 'Jiva/0.1.0',
           // text/event-stream so intermediaries don't buffer the SSE chunks;
           // providers that ignore Accept still work.
           'Accept': useStream ? 'text/event-stream' : 'application/json',

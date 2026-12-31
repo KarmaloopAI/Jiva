@@ -26,6 +26,10 @@ export function describeModelFailure(error: string): string {
 
 /** What to check, for the failures a wrong setting usually causes. */
 export function modelFailureHint(error: string): string | undefined {
+  if (/^API error \(403\).*EntitlementError/s.test(error)) {
+    return 'This key has no OpenCode Go subscription: see https://opencode.ai/console/go';
+  }
+  if (/isn't included in OpenCode Go/.test(error)) return 'Pick an OpenCode Go model with `jiva setup`.';
   if (/^API error \(401\)|invalid_api_key/.test(error)) return 'The API key was rejected.';
   if (/^API error \(404\)/.test(error)) return 'Check the endpoint URL and the model name.';
   return undefined;
