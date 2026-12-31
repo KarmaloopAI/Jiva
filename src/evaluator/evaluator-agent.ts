@@ -463,7 +463,7 @@ export class EvaluatorAgent {
           break;
         }
 
-        logger.info(`[Evaluator] Tool: ${toolName} ${formatToolCallArgs(toolArgs)}`);
+        logger.tool(`[Evaluator] Tool: ${toolName} ${formatToolCallArgs(toolArgs)}`, toolName, toolArgs);
         const virtualTool = this.virtualTools.find((t) => t.name === toolName);
         scheduled.push({
           index: idx,

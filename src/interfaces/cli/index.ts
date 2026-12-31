@@ -225,10 +225,11 @@ program
 addSessionOptions(
   program
     .command('chat')
-    .description('Start interactive chat with Jiva'),
-).action(async (options: SessionOptions) => {
+    .description('Start interactive chat with Jiva')
+    .option('--verbose', 'Show the progress log lines (by default chat shows one line per tool call)'),
+).action(async (options: SessionOptions & { verbose?: boolean }) => {
   try {
-    const { agent, harness, planMode, personaManager, approvals } = await createSession(options, { interactive: true });
+    const { agent, harness, planMode, personaManager, approvals } = await createSession(options, { interactive: true, hideLog: !options.verbose });
 
     // The last thing printed, however the session ends: after cleanup, or by the
     // REPL when Ctrl+C has to cut a slow cleanup short.
@@ -242,7 +243,8 @@ addSessionOptions(
       }
     };
 
-    await startREPL({ agent, planMode, harness, personaManager, approvals, onForcedExit: showResumeHint });
+    const toolLines = !options.quiet && !options.verbose && !options.debug;
+    await startREPL({ agent, planMode, harness, personaManager, approvals, toolLines, onForcedExit: showResumeHint });
     await endSession(agent, harness);
     showResumeHint();
 

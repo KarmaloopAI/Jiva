@@ -266,10 +266,9 @@ export class JivaAgent {
         // Execute tool calls
         for (const toolCall of response.toolCalls) {
           const toolName = toolCall.function.name;
-          logger.info(`Executing tool: ${toolName}`);
-
           try {
             const args = JSON.parse(toolCall.function.arguments);
+            logger.tool(`Executing tool: ${toolName}`, toolName, args);
             const result = await this.mcpManager.getClient().executeTool(toolName, args);
 
             toolsUsed.push(toolName);

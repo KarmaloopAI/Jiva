@@ -1319,7 +1319,7 @@ ${directive ? `\n${directive}` : ''}`;
           break;
         }
 
-        logger.info(`[CodeAgent] Tool: ${toolName} ${formatToolCallArgs(toolArgs)}`);
+        logger.tool(`[CodeAgent] Tool: ${toolName} ${formatToolCallArgs(toolArgs)}`, toolName, toolArgs);
         toolsUsed.push(toolName);
         scheduled.push(this.scheduleToolCall(toolCallIndex, toolCall.id, toolName, toolArgs));
 

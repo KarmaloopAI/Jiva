@@ -815,7 +815,7 @@ Please complete this subtask and report your findings.`,
 
           let args: Record<string, any> = {};
           try { args = JSON.parse(toolCall.function.arguments); } catch { /* use empty */ }
-          logger.info(`  [Worker] Tool: ${toolName} ${formatToolCallArgs(args)}`);
+          logger.tool(`  [Worker] Tool: ${toolName} ${formatToolCallArgs(args)}`, toolName, args);
 
           // Sliding-window doom-loop: only triggers on CONSECUTIVE identical calls
           const callSig = `${toolName}:${JSON.stringify(args)}`;

@@ -7,6 +7,7 @@ import * as readline from 'readline';
 import chalk from 'chalk';
 import { createSpinner } from './spinner.js';
 import { readMessage } from './input.js';
+import { toolLine } from './tool-line.js';
 import { describeArgs, visible, type ApprovalAnswer, type Approvals } from '../../core/approval.js';
 import { DualAgent } from '../../core/dual-agent.js';
 import { logger } from '../../utils/logger.js';
@@ -42,6 +43,8 @@ export interface REPLOptions {
   onForcedExit?: () => void;
   /** With --ask: the questions are shown and answered here. */
   approvals?: Approvals;
+  /** Print one line per tool call, for when the progress log is off. */
+  toolLines?: boolean;
 }
 
 function exitRepl(rl: readline.Interface, onForcedExit?: () => void): void {
@@ -130,7 +133,7 @@ export function printHarnessResult(harnessResult: import('../../evaluator/types.
 }
 
 export async function startREPL(options: REPLOptions): Promise<void> {
-  const { agent, planMode = false, harness, personaManager, onForcedExit, approvals } = options;
+  const { agent, planMode = false, harness, personaManager, onForcedExit, approvals, toolLines = false } = options;
 
   console.log(chalk.bold.cyan('\n∞ Jiva Agent - Interactive Mode\n'));
   console.log(chalk.gray('Type your message and press Enter. Type /help for commands or /exit to quit.\n'));
@@ -235,6 +238,14 @@ export async function startREPL(options: REPLOptions): Promise<void> {
     console.log(chalk.yellow(`\nNot sent, Jiva was still working: ${shown}`));
     if (wasSpinning) turnSpinner?.start();
   };
+  if (toolLines) {
+    logger.setToolListener((name, args) => {
+      const wasSpinning = turnSpinner?.isSpinning ?? false;
+      turnSpinner?.stop();
+      console.log(chalk.gray(toolLine(name, args, agent.getWorkspace().getWorkspaceDir(), process.stdout.columns)));
+      if (wasSpinning) turnSpinner?.start();
+    });
+  }
   approvals?.setPrompt(async ({ tool, args }, signal) => {
     const wasSpinning = turnSpinner?.isSpinning ?? false;
     turnSpinner?.stop();
@@ -389,6 +400,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
 
     if (planMode && typeof (agent as any).plan === 'function') {
       const planSpinner = createSpinner({ text: 'Exploring codebase and generating plan...', discardStdin: false }).start();
+      turnSpinner = planSpinner;
       let planText = '';
       try {
         planText = await (agent as any).plan(trimmedMessage);
@@ -465,7 +477,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
           const formattedContent = formatForCLI(response.content);
           console.log(formattedContent);
 
-          if (response.toolsUsed.length > 0) {
+          if (!toolLines && response.toolsUsed.length > 0) {
             console.log(chalk.gray(`\n[Used tools: ${response.toolsUsed.join(', ')}]`));
           }
 
@@ -517,6 +529,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
 
   // Remove the SIGINT handler so it doesn't leak into caller code.
   process.removeListener('SIGINT', sigintHandler);
+  logger.setToolListener(null);
   rl.close();
 }
 
