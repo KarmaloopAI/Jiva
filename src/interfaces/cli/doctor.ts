@@ -11,6 +11,7 @@ import fs from 'fs';
 import path from 'path';
 import type { JivaConfig, MCPServerConfig, ModelConfig } from '../../core/config.js';
 import { describeModelFailure } from '../../models/error-message.js';
+import { hasCredentials } from '../../models/credentials.js';
 
 export type CheckStatus = 'ok' | 'warn' | 'fail';
 
@@ -97,7 +98,7 @@ async function checkModel(
   const summary = `${name || '(no model name)'} at ${host}`;
   const badStatus: CheckStatus = required ? 'fail' : 'warn';
 
-  if (!m.apiKey && !m.useGoogleADC) {
+  if (!hasCredentials(m)) {
     checks.push({
       id, label, status: badStatus, detail: `${summary}; no API key`,
       hint: 'Run `jiva config` to enter the key for this model.',
@@ -111,14 +112,15 @@ async function checkModel(
     });
   }
 
+  const auth = m.apiKey || m.useGoogleADC ? 'key set' : 'no key';
   if (opts.offline) {
-    if (name) checks.push({ id, label, status: 'ok', detail: `${summary}; key set (not tested, --offline)` });
+    if (name) checks.push({ id, label, status: 'ok', detail: `${summary}; ${auth} (not tested, --offline)` });
     return checks;
   }
 
   const result = await deps.testModel(m, role);
   if (result.success) {
-    if (name) checks.push({ id, label, status: 'ok', detail: `${summary}; key set, answered in ${result.latency ?? '?'}ms` });
+    if (name) checks.push({ id, label, status: 'ok', detail: `${summary}; ${auth}, answered in ${result.latency ?? '?'}ms` });
   } else {
     const err = redact(oneLine(describeModelFailure(result.error ?? 'unknown error')), [m.apiKey]);
     checks.push({
