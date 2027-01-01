@@ -62,7 +62,7 @@ test('doctor: a config that cannot be read is reported with its path', async () 
 test('doctor: a missing API key fails without calling the model', async () => {
   let called = false;
   const checks = await runChecks(
-    input({ config: { models: { reasoning: model({ apiKey: '' }) } } as unknown as JivaConfig }),
+    input({ config: { models: { reasoning: model({ apiKey: '', endpoint: 'https://api.groq.com/openai/v1/chat/completions' }) } } as unknown as JivaConfig }),
     {},
     deps({ testModel: async () => { called = true; return { success: true }; } }),
   );

@@ -148,8 +148,7 @@ async function askEndpointAndKey(collectedKeys: Map<ProviderKey, string>): Promi
     {
       type: 'password',
       name: 'apiKey',
-      message: 'API Key:',
-      validate: (input: string) => input.length > 0 || 'API key is required',
+      message: 'API Key (leave empty if the endpoint needs none):',
     },
   ]);
   collectedKeys.set('openai-compatible', answers.apiKey);

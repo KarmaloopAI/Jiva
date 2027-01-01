@@ -6,6 +6,7 @@ import path from 'path';
 import { ConfigurationError } from '../utils/errors.js';
 import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE, SHELL_MCP_PACKAGE } from '../utils/platform.js';
 import { OpenRouterConfigSchema } from '../models/openrouter.js';
+import { hasCredentials } from '../models/credentials.js';
 
 /**
  * Jiva's per-user data directory. Conversations and logs already live here
@@ -258,7 +259,7 @@ export class ConfigManager {
     const config = this.store.store;
     const r = config.models?.reasoning;
     const m = config.models?.multimodal;
-    return !!(r?.apiKey || r?.useGoogleADC || m?.apiKey || m?.useGoogleADC);
+    return hasCredentials(r) || hasCredentials(m);
   }
 
   getConfig(): JivaConfig {
@@ -407,7 +408,7 @@ export class ConfigManager {
       );
     }
 
-    if (!config.models.reasoning.apiKey && !config.models.reasoning.useGoogleADC) {
+    if (!hasCredentials(config.models.reasoning)) {
       throw new ConfigurationError(
         'API key for reasoning model not configured. ' +
         'Either set apiKey or enable useGoogleADC for Vertex AI MaaS.'
@@ -415,7 +416,7 @@ export class ConfigManager {
     }
 
     // Multimodal model is optional
-    if (config.models.multimodal && !config.models.multimodal.apiKey && !config.models.multimodal.useGoogleADC) {
+    if (config.models.multimodal && !hasCredentials(config.models.multimodal)) {
       throw new ConfigurationError(
         'API key for multimodal model not configured. ' +
         'Either set apiKey or enable useGoogleADC for Vertex AI MaaS.'

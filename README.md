@@ -277,7 +277,6 @@ Configuration is stored at `~/.jiva/config.json` (`%USERPROFILE%\.jiva\config.js
   "models": {
     "reasoning": {
       "endpoint": "http://localhost:11434/v1/chat/completions",
-      "apiKey": "not-needed",
       "model": "llama3.1",
       "type": "reasoning"
     }
@@ -285,7 +284,7 @@ Configuration is stored at `~/.jiva/config.json` (`%USERPROFILE%\.jiva\config.js
 }
 ```
 
-Any other OpenAI-compatible endpoint works the same way — set `endpoint`, `apiKey`, and `model`; Jiva handles the rest.
+Any other OpenAI-compatible endpoint works the same way — set `endpoint`, `model` and, if the server asks for one, `apiKey`. In `jiva setup`, choose the OpenAI-compatible option and leave the key empty.
 
 ### Code mode configuration
 
