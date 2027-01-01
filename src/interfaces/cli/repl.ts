@@ -3,10 +3,10 @@
  */
 
 import inquirer from 'inquirer';
-import * as readline from 'readline';
 import chalk from 'chalk';
 import { createSpinner } from './spinner.js';
 import { readMessage } from './input.js';
+import { ChatInput } from './chat-input.js';
 import { toolLine } from './tool-line.js';
 import { describeArgs, visible, type ApprovalAnswer, type Approvals } from '../../core/approval.js';
 import { DualAgent } from '../../core/dual-agent.js';
@@ -47,7 +47,7 @@ export interface REPLOptions {
   toolLines?: boolean;
 }
 
-function exitRepl(rl: readline.Interface, onForcedExit?: () => void): void {
+function exitRepl(rl: ChatInput, onForcedExit?: () => void): void {
   process.stdout.write('\n');
   console.log(chalk.gray('Goodbye!\n'));
   // Close readline — fires 'close' → closeHandler → resolve(null) → loop breaks
@@ -160,16 +160,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
 
   console.log('');
 
-  // Use readline WITHOUT terminal mode so it never calls setRawMode.
-  // With terminal: false, Ctrl+C is delivered as a normal process SIGINT
-  // (the OS handles it in cooked mode) instead of being intercepted by
-  // readline's raw-mode key scanner.  This eliminates the "extra keypress
-  // after exit" caused by readline leaving the TTY in a dirty state.
-  const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout,
-    terminal: false,
-  });
+  const rl = new ChatInput(process.stdin, process.stdout);
 
   // Track whether the agent is currently running so the SIGINT handler
   // knows whether to exit (idle) or stop the agent (busy).
@@ -181,7 +172,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
   // Set while a pasted block waits for Enter.
   let dropPaste: (() => void) | null = null;
 
-  // With terminal: false, Ctrl+C sends process-level SIGINT (not rl 'SIGINT').
+  // Outside the editor, Ctrl+C is a process-level SIGINT.
   let lastSigint = 0;
   const sigintHandler = () => {
     // The `when-exit` dependency re-sends the first SIGINT, so one Ctrl+C can
@@ -193,15 +184,21 @@ export async function startREPL(options: REPLOptions): Promise<void> {
     if (stopCurrentAgent) {
       // Agent is mid-turn — ask it to stop gracefully.
       stopCurrentAgent();
-    } else if (dropPaste) {
+    } else {
+      interruptPrompt();
+    }
+  };
+  // Idle at the prompt: drop a held paste or the typed line, else exit.
+  const interruptPrompt = () => {
+    if (dropPaste) {
       console.log(chalk.gray('\nPaste dropped.\n'));
       dropPaste();
-    } else {
-      // Idle at the prompt — exit cleanly.
+    } else if (!rl.clearLine()) {
       exitRepl(rl, onForcedExit);
     }
   };
   process.on('SIGINT', sigintHandler);
+  rl.on('interrupt', interruptPrompt);
 
   // Input can end while the agent is still answering (Ctrl+D, or the end of
   // piped input). 'close' has fired by the next prompt, so waiting for it would
@@ -211,7 +208,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
 
   async function askForInput(): Promise<string | null> {
     if (inputClosed) return null;
-    process.stdout.write(chalk.bold.blue('You: '));
+    rl.prompt(chalk.bold.blue('You: '));
     let held = false;
     const message = await readMessage(rl, {
       paste: Boolean(process.stdin.isTTY),
@@ -219,10 +216,12 @@ export async function startREPL(options: REPLOptions): Promise<void> {
         dropPaste = drop;
         if (held) return;
         held = true;
-        console.log(chalk.gray('\n[Pasted text. Press Enter to send, Ctrl+C to drop]'));
+        rl.notice(chalk.gray('[Pasted text. Press Enter to send, Ctrl+C to drop]'));
       },
     });
     dropPaste = null;
+    rl.release();
+    if (message !== null) rl.addHistory(message);
     return message;
   }
 
@@ -438,8 +437,6 @@ export async function startREPL(options: REPLOptions): Promise<void> {
     const spinner = createSpinner({ text: 'Thinking...', discardStdin: false }).start();
     turnSpinner = spinner;
 
-    // readline intercepts Ctrl+C (raw mode), so process-level SIGINT won't
-    // fire — use stopCurrentAgent instead, dispatched from rl.on('SIGINT').
     agentRunning = true;
     rl.on('line', reportUnsent);
     stopCurrentAgent = () => {
@@ -631,7 +628,7 @@ async function handleSaveConversation(agent: IAgent) {
   }
 }
 
-async function handleLoadConversation(agent: IAgent, rl: readline.Interface) {
+async function handleLoadConversation(agent: IAgent, rl: ChatInput) {
   const conversationManager = agent.getConversationManager();
 
   if (!conversationManager) {
