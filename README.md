@@ -108,6 +108,21 @@ It limits changes, not reading: the agent can still read any file it normally co
 
 With `jiva chat --ask`, each call that can change files or run commands is shown with its arguments and waits for you: `y` runs it, `a` runs it and stops asking about that tool until you exit, anything else declines. It covers the same calls `--read-only` blocks, so an MCP tool is asked about unless its server marks it read-only (the shell server does not, even for `git log`). `always` on the shell tool allows every later command. It needs a terminal, so `jiva run` does not take it.
 
+### Permission rules
+
+To keep a tool off for every session, or to stop `--ask` asking about one, add `permissions` to `~/.jiva/config.json`:
+
+```json
+"permissions": {
+  "deny": ["bash", "*__shell_exec"],
+  "allow": ["edit_file"]
+}
+```
+
+A rule is a tool name, with `*` for any characters. Code mode's tools are `read_file`, `edit_file`, `write_file`, `glob`, `grep`, `bash`, `spawn_code_agent` and `ask_user`; MCP tools are `server__tool`. A denied tool is not offered to the model and does not run, in `jiva chat` and `jiva run`, including sub-agents and the evaluator harness. An allowed tool runs without a question under `--ask`; `deny` wins over `allow`, and neither overrides `--read-only`.
+
+The example blocks the built-in and shell-server commands. Rules name tools, not commands or paths: there is no `bash(git *)`. Denying the file tools alone does not protect files while a shell is still available; use `--read-only` for that. With `--config`, the `deny` rules of both files apply. The rules apply to the CLI, not the HTTP server.
+
 ### REPL commands
 
 | Command | Description |

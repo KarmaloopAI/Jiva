@@ -6,6 +6,7 @@
  */
 
 import { currentAbortSignal, settleOrAbandon, throwIfAborted } from './abort.js';
+import { matchesRule } from './permissions.js';
 
 export interface ApprovalRequest {
   tool: string;
@@ -23,10 +24,17 @@ export function declinedMessage(tool: string): string {
   return `The user declined this ${tool} call, so it did not run. Do not retry it or do the same thing another way: continue without it, or say what you wanted to do and why.`;
 }
 
+export function deniedMessage(tool: string): string {
+  return `${tool} is blocked by the user's permission rules, so it did not run. Do not do the same thing another way: continue without it, or say what you wanted to do and why.`;
+}
+
 export class Approvals {
   private readonly allowed = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
   private prompt?: ApprovalPrompt;
+
+  /** @param allow permission rules for tools that run without a question */
+  constructor(private readonly allow: readonly string[] = []) {}
 
   setPrompt(prompt: ApprovalPrompt): void {
     this.prompt = prompt;
@@ -36,7 +44,7 @@ export class Approvals {
   readonly approve: Approver = (request, signal = currentAbortSignal()) => {
     const next = this.queue.then(async () => {
       throwIfAborted(signal);
-      if (this.allowed.has(request.tool)) return true;
+      if (this.allowed.has(request.tool) || matchesRule(this.allow, request.tool)) return true;
       if (!this.prompt) return false;
       const answer = await settleOrAbandon(this.prompt(request, signal), signal);
       if (answer === 'always') this.allowed.add(request.tool);

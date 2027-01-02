@@ -27,6 +27,7 @@ import { ConversationManager } from '../../core/conversation-manager.js';
 import { DualAgent } from '../../core/dual-agent.js';
 import type { IAgent } from '../../core/agent-interface.js';
 import type { PersonaManager } from '../../personas/persona-manager.js';
+import { PermissionsSchema, unmatchableRules, type Permissions } from '../../core/permissions.js';
 import type { EvaluatorHarness } from '../../evaluator/harness.js';
 import type { StorageProvider } from '../../storage/provider.js';
 import type { SavedConversation } from '../../storage/types.js';
@@ -253,7 +254,24 @@ interface LoadedConfig {
   codeMode?: CodeModeConfig;
   compaction?: { threshold?: number; maxMessages?: number };
   toolExecution?: ToolExecutionConfig;
+  permissions: Permissions;
   debug: boolean;
+}
+
+function parsePermissions(value: unknown, where: string): Permissions {
+  const parsed = PermissionsSchema.safeParse(value ?? {});
+  if (parsed.success) return parsed.data;
+  const issue = parsed.error.issues[0];
+  const at = ['permissions', ...issue.path].join('.');
+  throw new CliUsageError(`${at} in ${where} is not valid: ${issue.message}. It takes "allow" and "deny" lists of tool names.`);
+}
+
+/** Saved rules, plus a --config file's: both files' deny rules apply. */
+function sessionPermissions(file?: unknown, path?: string): Permissions {
+  const saved = parsePermissions(configManager.getPermissions(), '~/.jiva/config.json');
+  if (file === undefined) return saved;
+  const own = parsePermissions(file, path!);
+  return { allow: own.allow ?? saved.allow, deny: [...(saved.deny ?? []), ...(own.deny ?? [])] };
 }
 
 async function readConfigFile(path: string): Promise<any> {
@@ -288,6 +306,7 @@ async function loadSessionConfig(options: SessionOptions, interactive: boolean):
       codeMode: file.codeMode ?? configManager.getCodeMode(),
       compaction: file.compaction ?? configManager.getCompaction(),
       toolExecution: file.toolExecution ?? configManager.getToolExecution(),
+      permissions: sessionPermissions(file.permissions, options.config),
       debug: file.debug ?? configManager.isDebug(),
     };
   }
@@ -299,6 +318,7 @@ async function loadSessionConfig(options: SessionOptions, interactive: boolean):
   }
   configManager.validateConfig();
   return {
+    permissions: sessionPermissions(),
     models: {
       reasoning: configManager.getReasoningModel(),
       multimodal: configManager.getMultimodalModel(),
@@ -463,11 +483,13 @@ async function startMcpServersForMode(
   mcpOption?: string,
   readOnly = false,
   approve?: Approver,
+  deny?: readonly string[],
 ): Promise<MCPServerManager> {
   const mcpManager = new MCPServerManager();
   mcpManager.getClient().setWorkspace(resolve(workspaceDir));
   mcpManager.getClient().setReadOnly(readOnly);
   mcpManager.getClient().setApprover(approve);
+  mcpManager.getClient().setDenied(deny);
   const wanted = useCodeMode
     ? Object.fromEntries(
         Object.entries(mcpServers).filter(([name]) => resolveCodeModeMcpNames(mcpServers, mcpOption).includes(name)),
@@ -542,8 +564,6 @@ export async function createSession(
         : 'jiva run cannot ask. Use --read-only, or jiva chat --ask.',
     );
   }
-  const approvals = options.ask ? new Approvals() : undefined;
-
   quiet = !!options.quiet && !options.debug;
   logger.setQuiet(quiet || (hideLog && !options.debug));
 
@@ -553,6 +573,11 @@ export async function createSession(
 
   const config = await loadSessionConfig(options, interactive);
   config.models = withReasoningModel(config.models, options.model);
+  const { allow, deny = [] } = config.permissions;
+  const approvals = options.ask ? new Approvals(allow) : undefined;
+  for (const rule of unmatchableRules([...deny, ...(allow ?? [])])) {
+    console.log(chalk.yellow(`⚠ Permission rule "${rule}" matches no tool. MCP tools are written server__tool, e.g. *__${rule}.`));
+  }
   if (options.debug || config.debug) {
     logger.setLogLevel(LogLevel.DEBUG);
     logger.setQuiet(quiet);
@@ -623,7 +648,7 @@ export async function createSession(
   // servers it actually exposes, so it doesn't pay for `npx` startups of
   // servers it never uses.
   if (hideLog && !options.debug && !config.debug) say(chalk.gray('Starting tools...'));
-  const mcpManager = await startMcpServersForMode(mcpServers, useCodeMode, workspaceDir, options.mcp, options.readOnly, approvals?.approve);
+  const mcpManager = await startMcpServersForMode(mcpServers, useCodeMode, workspaceDir, options.mcp, options.readOnly, approvals?.approve, deny);
 
   const workspace = new WorkspaceManager({ workspaceDir, directivePath: options.directive, readOnly: options.readOnly });
   await workspace.initialize();
@@ -660,6 +685,7 @@ export async function createSession(
       harness: options.harness === 'evaluator' ? 'evaluator' : undefined,
       readOnly: options.readOnly,
       approve: approvals?.approve,
+      deny,
       compactionThreshold: config.codeMode?.compactionThreshold ?? config.compaction?.threshold,
       toolExecution: config.toolExecution,
     });
@@ -699,6 +725,10 @@ export async function createSession(
     say(chalk.cyan('Read-only: the agent cannot change files or run commands.\n'));
   }
 
+  if (deny.length > 0) {
+    say(chalk.cyan(`Blocked by your permission rules: ${deny.join(', ')}\n`));
+  }
+
   if (approvals) {
     say(chalk.cyan('Ask mode: you approve each call that can change files or run commands.\n'));
   }
@@ -724,6 +754,7 @@ export async function createSession(
       toolExecution: config.toolExecution,
       readOnly: options.readOnly,
       approve: approvals?.approve,
+      deny,
     });
     say(chalk.magenta('⚡ Evaluator harness active — a supervisor agent will validate task completion after each response.\n'));
   }

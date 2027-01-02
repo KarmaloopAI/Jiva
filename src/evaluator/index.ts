@@ -64,6 +64,8 @@ export interface EvaluatorOrchestratorConfig {
   readOnly?: boolean;
   /** Ask before a tool call that can change something. */
   approve?: Approver;
+  /** Permission rules for tools not to offer, as for the main agent. */
+  deny?: readonly string[];
 }
 
 /**
@@ -123,6 +125,7 @@ export async function createEvaluatorHarness(
   const mcpManager = new MCPServerManager();
   mcpManager.getClient().setReadOnly(orchestratorCfg.readOnly ?? false);
   mcpManager.getClient().setApprover(orchestratorCfg.approve);
+  mcpManager.getClient().setDenied(orchestratorCfg.deny);
   mcpManager.getClient().setWorkspace(mainAgent.getWorkspace().getWorkspaceDir());
   await mcpManager.initialize(mcpServers);
 
