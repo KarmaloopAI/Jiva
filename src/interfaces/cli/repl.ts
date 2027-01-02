@@ -229,21 +229,22 @@ export async function startREPL(options: REPLOptions): Promise<void> {
   let turnSpinner: ReturnType<typeof createSpinner> | null = null;
   // While true, typed lines answer a question; otherwise, mid-turn, they go nowhere.
   let asking = false;
-  const reportUnsent = (line: string) => {
-    if (asking || !process.stdin.isTTY || !line.trim()) return;
+  const aboveSpinner = (print: () => void) => {
     const wasSpinning = turnSpinner?.isSpinning ?? false;
     turnSpinner?.stop();
-    const shown = visible(line.length > 60 ? `${line.slice(0, 60)}...` : line);
-    console.log(chalk.yellow(`\nNot sent, Jiva was still working: ${shown}`));
+    print();
     if (wasSpinning) turnSpinner?.start();
+  };
+  const reportUnsent = (line: string) => {
+    if (asking || !process.stdin.isTTY || !line.trim()) return;
+    const shown = visible(line.length > 60 ? `${line.slice(0, 60)}...` : line);
+    aboveSpinner(() => console.log(chalk.yellow(`\nNot sent, Jiva was still working: ${shown}`)));
   };
   if (toolLines) {
     logger.setToolListener((name, args) => {
-      const wasSpinning = turnSpinner?.isSpinning ?? false;
-      turnSpinner?.stop();
-      console.log(chalk.gray(toolLine(name, args, agent.getWorkspace().getWorkspaceDir(), process.stdout.columns)));
-      if (wasSpinning) turnSpinner?.start();
+      aboveSpinner(() => console.log(chalk.gray(toolLine(name, args, agent.getWorkspace().getWorkspaceDir(), process.stdout.columns))));
     });
+    logger.setProblemPrinter(aboveSpinner);
   }
   approvals?.setPrompt(async ({ tool, args }, signal) => {
     const wasSpinning = turnSpinner?.isSpinning ?? false;
@@ -312,6 +313,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
 
       if (command === 'compact') {
         const spinner = createSpinner({ text: 'Compacting conversation...' }).start();
+        turnSpinner = spinner;
         try {
           const r = await agent.compact();
           spinner.stop();
@@ -527,6 +529,7 @@ export async function startREPL(options: REPLOptions): Promise<void> {
   // Remove the SIGINT handler so it doesn't leak into caller code.
   process.removeListener('SIGINT', sigintHandler);
   logger.setToolListener(null);
+  logger.setProblemPrinter(null);
   rl.close();
 }
 

@@ -9,6 +9,7 @@ export enum LogLevel {
 }
 
 export type ToolListener = (name: string, args: Record<string, unknown>) => void;
+export type ProblemPrinter = (print: () => void) => void;
 
 class Logger {
   private static instance: Logger;
@@ -17,6 +18,7 @@ class Logger {
   private quiet = false;
   private toolListener: ToolListener | null = null;
   private personaContext: string | null = null;
+  private problemPrinter: ProblemPrinter | null = null;
   
   // Session-scoped persona contexts for concurrent HTTP sessions
   // Key: sessionId, Value: persona name
@@ -44,6 +46,14 @@ class Logger {
   /** Who to tell about tool calls while the progress log is off (`jiva chat`). */
   setToolListener(listener: ToolListener | null) {
     this.toolListener = listener;
+  }
+
+  /**
+   * Who prints warnings and errors while the progress log is off (`jiva chat`,
+   * which has a spinner to move out of the way). Those lines carry no timestamp.
+   */
+  setProblemPrinter(printer: ProblemPrinter | null) {
+    this.problemPrinter = printer;
   }
 
   /** One tool call: `logLine` while the progress log is on, otherwise the listener's. */
@@ -112,14 +122,19 @@ class Logger {
   error(message: string, error?: Error | unknown, ...args: any[]) {
     this.log(LogLevel.ERROR, message, ...args);
     if (error instanceof Error) {
-      console.error(chalk.red(error.stack || error.message));
+      this.printProblem(() => console.error(chalk.red(error.stack || error.message)));
     } else if (error) {
-      console.error(chalk.red(JSON.stringify(error, null, 2)));
+      this.printProblem(() => console.error(chalk.red(JSON.stringify(error, null, 2))));
     }
   }
 
   success(message: string, ...args: any[]) {
     this.log(LogLevel.SUCCESS, message, ...args);
+  }
+
+  private printProblem(print: () => void) {
+    if (this.quiet && this.problemPrinter) this.problemPrinter(print);
+    else print();
   }
 
   private log(level: LogLevel, message: string, ...args: any[]) {
@@ -143,10 +158,12 @@ class Logger {
     // Add session ID prefix in multi-session mode
     const sessionPrefix = this.currentSessionId ? chalk.cyan(`[${this.currentSessionId.substring(0, 8)}]`) + ' ' : '';
     
-    const formattedMessage = `${chalk.gray(timestamp)} ${prefix} ${sessionPrefix}${personaPrefix}${message}`;
-
     const problem = level === LogLevel.WARN || level === LogLevel.ERROR;
-    (problem ? console.error : console.log)(formattedMessage, ...args);
+    const time = problem && this.quiet && this.problemPrinter ? '' : `${chalk.gray(timestamp)} `;
+    const formattedMessage = `${time}${prefix} ${sessionPrefix}${personaPrefix}${message}`;
+
+    if (problem) this.printProblem(() => console.error(formattedMessage, ...args));
+    else console.log(formattedMessage, ...args);
   }
 
   private getPrefix(level: LogLevel): string {
