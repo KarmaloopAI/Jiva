@@ -33,6 +33,7 @@ import {
 import { STOPPED_BY_USER, isAbortError, linkedController, runWithAbortSignal } from '../core/abort.js';
 import { ASK_USER_GUIDANCE, ASK_USER_TOOL, runAskUser, type AskUserHandler } from '../core/ask-user.js';
 import { declinedMessage, type Approver } from '../core/approval.js';
+import { matchesRule } from '../core/permissions.js';
 import {
   ReadFileTool,
   EditFileTool,
@@ -199,6 +200,8 @@ export interface CodeAgentConfig {
   readOnly?: boolean;
   /** Ask before editing, writing or running a command. */
   approve?: Approver;
+  /** Permission rules for tools not to offer. MCP tools are limited by the MCP client's own setDenied. */
+  deny?: readonly string[];
 }
 
 const DEFAULT_MAX_ITERATIONS = 50;
@@ -433,6 +436,7 @@ export class CodeAgent {
   private _askUser?: AskUserHandler;
   private readOnly: boolean;
   private approve?: Approver;
+  private deny?: readonly string[];
   /** Aborted by stop(): cancels whatever the turn is doing (see core/abort.ts). */
   private _turnAbort?: AbortController;
 
@@ -459,6 +463,7 @@ export class CodeAgent {
 
     this.readOnly = config.readOnly ?? false;
     this.approve = config.approve;
+    this.deny = config.deny;
     // MCP tools are asked about inside MCPClient; the built-in ones here.
     const gate = (tool: ICodeTool): ICodeTool => askBeforeRunning(tool, config.approve);
 
@@ -471,7 +476,7 @@ export class CodeAgent {
       ...(this.depth < this.maxDepth ? [SpawnCodeAgentTool] : []),
       ...(config.askUser ? [buildAskUserTool(config.askUser)] : []),
       ...buildMCPAdapters(config.mcpManager, config.mcpServerNames ?? []),
-    ];
+    ].filter(tool => !matchesRule(config.deny, tool.name));
   }
 
   /**
@@ -1671,6 +1676,7 @@ Keep the summary concise but complete. Focus on what would help continue the wor
                     askUser: this._askUser,
                     readOnly: this.readOnly,
                     approve: this.approve,
+                    deny: this.deny,
                   });
                   // Share the parent's LSP manager so servers don't restart
                   child.lsp = this.lsp;

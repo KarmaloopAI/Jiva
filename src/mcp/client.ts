@@ -15,7 +15,8 @@ import {
 import { MCPError, ToolDeclinedError } from '../utils/errors.js';
 import { AbortedError, currentAbortSignal, linkedController, throwIfAborted } from '../core/abort.js';
 import { logger } from '../utils/logger.js';
-import { declinedMessage, type Approver } from '../core/approval.js';
+import { declinedMessage, deniedMessage, type Approver } from '../core/approval.js';
+import { matchesRule } from '../core/permissions.js';
 import { Tool } from '../models/base.js';
 import { mcpServerCwd, shellCallArgs, takesWorkspace } from './server-cwd.js';
 
@@ -183,8 +184,17 @@ export class MCPClient {
     this.approver = approver;
   }
 
-  private offeredTools(connection: { tools: Tool[] }): Tool[] {
-    return this.readOnly ? connection.tools.filter(t => t.annotations?.readOnlyHint === true) : connection.tools;
+  private denied?: readonly string[];
+
+  /** Neither offer nor run tools matching these permission rules. */
+  setDenied(rules: readonly string[] | undefined): void {
+    this.denied = rules;
+  }
+
+  private offeredTools(connection: { name: string; tools: Tool[] }): Tool[] {
+    return connection.tools.filter(t =>
+      (!this.readOnly || t.annotations?.readOnlyHint === true)
+      && !matchesRule(this.denied, `${connection.name}__${t.name}`));
   }
 
   /**
@@ -247,6 +257,10 @@ export class MCPClient {
     const connection = this.connections.get(serverName);
     if (!connection) {
       throw new MCPError(`MCP server '${serverName}' not connected`, serverName);
+    }
+
+    if (matchesRule(this.denied, toolName)) {
+      throw new ToolDeclinedError(deniedMessage(toolName), serverName);
     }
 
     if (this.readOnly && !this.offeredTools(connection).some(t => t.name === actualToolName)) {

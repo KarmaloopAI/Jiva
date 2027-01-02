@@ -7,6 +7,7 @@ import { ConfigurationError } from '../utils/errors.js';
 import { getDefaultFilesystemAllowedPath, FILESYSTEM_MCP_PACKAGE, SHELL_MCP_PACKAGE } from '../utils/platform.js';
 import { OpenRouterConfigSchema } from '../models/openrouter.js';
 import { hasCredentials } from '../models/credentials.js';
+import { PermissionsSchema } from './permissions.js';
 
 /**
  * Jiva's per-user data directory. Conversations and logs already live here
@@ -217,6 +218,7 @@ const JivaConfigSchema = z.object({
   codeMode: CodeModeConfigSchema.optional(),
   toolExecution: ToolExecutionConfigSchema.optional(),
   compaction: CompactionConfigSchema.optional(),
+  permissions: PermissionsSchema.optional(),
 });
 
 export type MCPServerConfig = z.infer<typeof MCPServerConfigSchema>;
@@ -264,6 +266,11 @@ export class ConfigManager {
 
   getConfig(): JivaConfig {
     return this.store.store;
+  }
+
+  /** As stored: the caller validates, so a mistyped rule is reported rather than dropped. */
+  getPermissions(): unknown {
+    return this.store.get('permissions');
   }
 
   setReasoningModel(config: ModelConfig) {

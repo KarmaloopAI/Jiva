@@ -3,6 +3,7 @@
 Consolidated release history. For full per-release details, see the individual files in this directory.
 
 ## Unreleased
+- New: saved permission rules. `permissions.deny` in the config turns tools off; `permissions.allow` stops `--ask` asking about them
 - New: OpenCode Go as a provider in `jiva setup`, with the model list, per-model context window and clear plan-limit errors ([guide](../user-guides/OPENCODE_GO.md))
 - Model requests now identify as `jiva/<version>`; a `Retry-After` longer than five minutes is reported instead of waited out
 - Fix: `jiva persona install-skill` could crash or install a skill with files missing
